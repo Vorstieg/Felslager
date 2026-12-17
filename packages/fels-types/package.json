@@ -1,6 +1,6 @@
 {
 	"name": "@vorstieg/fels-types",
-	"version": "0.1.4",
+	"version": "0.1.5",
 	"description": "Shared schemas and types for Felsstudio and Felsverzeichnis climbing-area data.",
 	"type": "module",
 	"exports": {

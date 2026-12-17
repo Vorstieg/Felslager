@@ -13,6 +13,7 @@
 		"image2D": { "type": ["string", "null"] },
 		"backgroundFit": { "enum": ["contain", "cover"] },
 		"imageAspectRatio": { "type": "number", "exclusiveMinimum": 0 },
+		"wallAzimuth": { "type": "number" },
 		"date": { "type": "string" },
 		"updated": { "type": "string" },
 		"author": { "type": "string" },
@@ -26,13 +27,21 @@
 		"paths": { "$ref": "#/$defs/pathCollection" },
 		"fixPoints": { "type": "array", "items": { "$ref": "#/$defs/fixPoint" } },
 		"outlines": { "type": "array", "items": { "$ref": "#/$defs/outline" } },
-		"textLabels": { "type": "array", "items": { "$ref": "#/$defs/textLabel" } }
+		"textLabels": { "type": "array", "items": { "$ref": "#/$defs/textLabel" } },
+		"customIcons": { "type": "array", "items": { "$ref": "#/$defs/customTopoIcon" } },
+		"overlayImages": { "type": "array", "items": { "$ref": "#/$defs/topoOverlayImage" } }
 	},
 	"additionalProperties": true,
 	"$defs": {
 		"point2D": {
 			"type": "array",
 			"items": { "type": "number", "minimum": 0, "maximum": 1 },
+			"minItems": 2,
+			"maxItems": 2
+		},
+		"offset2D": {
+			"type": "array",
+			"items": { "type": "number", "minimum": -1, "maximum": 1 },
 			"minItems": 2,
 			"maxItems": 2
 		},
@@ -127,7 +136,7 @@
 				"length": { "type": "number", "minimum": 0 },
 				"lineStyle": { "type": "string" },
 				"curve": { "$ref": "#/$defs/curve" },
-				"labelOffset2D": { "$ref": "#/$defs/point2D" },
+				"labelOffset2D": { "$ref": "#/$defs/offset2D" },
 				"points2D": { "$ref": "#/$defs/path2D" },
 				"points3D": { "$ref": "#/$defs/path3D" }
 			},
@@ -239,6 +248,39 @@
 				"color": { "type": "string" },
 				"fontWeight": { "type": ["string", "number"] },
 				"textAlign2D": { "enum": ["left", "center", "right"] }
+			},
+			"additionalProperties": true
+		},
+		"customTopoIcon": {
+			"type": "object",
+			"required": ["id", "icon"],
+			"properties": {
+				"id": { "type": "string" },
+				"name": { "type": "string" },
+				"icon": { "type": "string" },
+				"width": { "type": "number", "exclusiveMinimum": 0 },
+				"height": { "type": "number", "exclusiveMinimum": 0 }
+			},
+			"additionalProperties": true
+		},
+		"topoOverlayImage": {
+			"type": "object",
+			"required": ["id", "src", "position2D", "width", "height"],
+			"properties": {
+				"id": { "type": "string" },
+				"name": { "type": "string" },
+				"src": { "type": "string" },
+				"position2D": { "$ref": "#/$defs/point2D" },
+				"width": { "type": "number", "exclusiveMinimum": 0 },
+				"height": { "type": "number", "exclusiveMinimum": 0 },
+				"rotation2D": { "type": "number" },
+				"scale2D": { "type": "number" },
+				"scaleX2D": { "type": "number" },
+				"scaleY2D": { "type": "number" },
+				"opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+				"placement": { "enum": ["behind", "above"] },
+				"visible": { "type": "boolean" },
+				"locked": { "type": "boolean" }
 			},
 			"additionalProperties": true
 		}

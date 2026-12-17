@@ -45,7 +45,7 @@ async function fixture(t, { hiddenStorage = false } = {}) {
   const login = await request('/api/auth/sign-in/email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'reviewer@example.test', password }) });
   assert.equal(login.status, 200);
   const cookie = login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
-  return { request, cookie, directory, restart() { service.close(); service = createApp(config); } };
+  return { url, request, cookie, directory, restart() { service.close(); service = createApp(config); } };
 }
 
 test('anonymous immutable submissions, private inbox, authenticated access, and persistence', async (t) => {
@@ -68,8 +68,20 @@ test('anonymous immutable submissions, private inbox, authenticated access, and 
   const persisted = await (await f.request(`/api/reviews/${review.id}`, { headers: { Cookie: f.cookie } })).json();
   assert.equal(persisted.name, review.name);
   assert.deepEqual(await readFile(path.join(f.directory, 'private', 'reviews', review.id, 'archive.zip')), bytes);
-  const denied = await f.request('/api/reviews', { method: 'POST', headers: { Origin: 'https://untrusted.test', 'Content-Type': 'application/zip' }, body: bytes });
-  assert.equal(denied.status, 403);
+  for (const untrustedOrigin of ['https://untrusted.test', '', 'null']) {
+    const preflight = await f.request('/api/reviews', { method: 'OPTIONS', headers: {
+      Origin: untrustedOrigin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type'
+    } });
+    assert.equal(preflight.status, 403);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), null);
+    const denied = await f.request('/api/reviews', { method: 'POST', headers: { Origin: untrustedOrigin, 'Content-Type': 'application/zip' }, body: bytes });
+    assert.equal(denied.status, 403);
+  }
+  const cliSubmission = await fetch(`${f.url}/api/reviews`, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: bytes });
+  assert.equal(cliSubmission.status, 201);
+  const cliReview = await cliSubmission.json();
+  const deleteWithoutOrigin = await fetch(`${f.url}/api/reviews/${cliReview.id}`, { method: 'DELETE', headers: { Cookie: f.cookie } });
+  assert.equal(deleteWithoutOrigin.status, 204);
 });
 
 test('reject unreadable archives, invalid inbox metadata, and unsupported versions', async () => {

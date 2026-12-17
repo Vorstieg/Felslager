@@ -74,6 +74,9 @@ This is a custom JSON document that contains a `routes` array and optional 2D dr
 - `outlines`: 2D linework such as rock outlines, approaches, descents, and fixed ropes, with optional shape, fill, and curve settings.
 - `outlines[].points2D` holds the vertices. `shape` stores drawing parameters and preset metadata without a second vertex array.
 - `textLabels`: movable 2D/3D annotations.
+- `customIcons`: user-uploaded symbol definitions referenced by `fixPoints[].type`. Published alongside `-topo.json` as standalone `<stem>-icon-<id>.<ext>` files.
+- `overlayImages`: additional 2D image layers placed either `behind` or `above` routes/symbols, with normalized `position2D`, dimensions, rotation, scaling, opacity, and visibility. Published alongside `-topo.json` as standalone `<stem>-overlay-<id>.<ext>` files.
+- `wallAzimuth`: optional wall orientation in degrees (0–360).
 
 ### 2D and 3D Support
 

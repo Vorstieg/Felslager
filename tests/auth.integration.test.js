@@ -120,6 +120,19 @@ test("public reads remain anonymous and shared Basic credentials cannot write", 
   });
   assert.equal(response.status, 200);
   assert.equal(await response.text(), "public content");
+  assert.equal(response.headers.get("access-control-allow-origin"), "*");
+  for (const method of ["GET", "HEAD"]) {
+    const preflight = await f.request("/api/fs/public.txt", {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://public.example",
+        "Access-Control-Request-Method": method,
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), "*");
+    assert.equal(preflight.headers.get("access-control-allow-credentials"), null);
+  }
   const session = await f.request("/api/auth/get-session");
   assert.equal(await session.json(), null);
   for (const method of ["PUT", "DELETE", "MOVE"]) {
@@ -138,7 +151,7 @@ test("public reads remain anonymous and shared Basic credentials cannot write", 
   }
 });
 
-test("capture uploads require a session and trusted Origin, without sealing or a published entry", async (t) => {
+test("capture uploads require a session and reject untrusted browser origins, without sealing or a published entry", async (t) => {
   const f = await fixture(t);
   const editor = await f.seed();
   await expectCode(await f.request('/api/captures'), 401, 'AUTH_REQUIRED');
@@ -454,15 +467,49 @@ test("auth database cannot resolve through a symlink into public content", async
   );
 });
 
-test("application mutations validate missing and untrusted origins; preflight is explicit", async (t) => {
+test("application mutations allow non-browser requests without Origin, reject untrusted browser origins, and guard preflights", async (t) => {
   const f = await fixture(t);
   const editor = await f.seed();
-  for (const value of ["", "https://attacker.example"]) {
+  const url = `${f.baseURL}/api/fs/cli.txt`;
+  // Non-browser (curl-style, no Origin or Sec-Fetch-* headers) login and mutations succeed.
+  const cliLogin = await new Promise((resolve, reject) => {
+    const req = httpRequest(
+      `${f.baseURL}/api/auth/sign-in/email`,
+      { method: "POST", headers: { "Content-Type": "application/json" } },
+      (res) => {
+        res.resume();
+        res.on("end", () => resolve(res));
+      },
+    );
+    req.on("error", reject);
+    req.end(JSON.stringify({ email: editor.email, password }));
+  });
+  assert.equal(cliLogin.statusCode, 200);
+  const cliCookie = (cliLogin.headers["set-cookie"] || []).map((v) => v.split(";")[0]).join("; ");
+  await expectCode(await fetch(url, { method: "PUT", body: "unauthorized" }), 401, "AUTH_REQUIRED");
+  const cliWrite = await fetch(url, {
+    method: "PUT",
+    headers: { Cookie: cliCookie, "Content-Type": "text/plain" },
+    body: "from curl",
+  });
+  assert.equal(cliWrite.status, 200);
+  assert.equal(cliWrite.headers.get("access-control-allow-origin"), null);
+  assert.equal(await (await fetch(url)).text(), "from curl");
+  assert.equal((await fetch(url, { method: "DELETE", headers: { Cookie: cliCookie } })).status, 200);
+
+  // Browser mutations with untrusted Origin or Sec-Fetch-Site are rejected.
+  for (const headers of [
+    { Origin: "" },
+    { Origin: "null" },
+    { Origin: "https://attacker.example" },
+    { "Sec-Fetch-Site": "cross-site" },
+    { "Sec-Fetch-Site": "same-site" },
+  ]) {
     await expectCode(
-      await f.request("/api/fs/public.txt", {
-        method: "DELETE",
-        cookie: editor.cookie,
-        headers: { Origin: value },
+      await fetch(url, {
+        method: "PUT",
+        headers: { ...headers, Cookie: editor.cookie, "Content-Type": "text/plain" },
+        body: "csrf",
       }),
       403,
       "ORIGIN_NOT_ALLOWED",
@@ -475,8 +522,29 @@ test("application mutations validate missing and untrusted origins; preflight is
       "Access-Control-Request-Headers": "content-type",
     },
   });
+  assert.equal(allowed.status, 204);
   assert.equal(allowed.headers.get("access-control-allow-origin"), origin);
   assert.equal(allowed.headers.get("access-control-allow-credentials"), "true");
+  for (const [route, method] of [
+    ["/api/fs/public.txt", "PUT"],
+    ["/api/fs/public.txt", "DELETE"],
+    ["/api/fs/public.txt", "MOVE"],
+    ["/api/reviews", "GET"],
+    ["/api/reviews", "POST"],
+    ["/api/reviews/review-id", "DELETE"],
+    ["/api/reviews/review-id", "POST"],
+    ["/api/fs-private", "GET"],
+  ]) {
+    const preflight = await f.request(route, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://public.example",
+        "Access-Control-Request-Method": method,
+      },
+    });
+    assert.equal(preflight.status, 403);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), null);
+  }
   const rejected = await f.request("/api/admin/users", {
     method: "OPTIONS",
     headers: {
@@ -484,6 +552,7 @@ test("application mutations validate missing and untrusted origins; preflight is
       "Access-Control-Request-Method": "GET",
     },
   });
+  assert.equal(rejected.status, 403);
   assert.notEqual(
     rejected.headers.get("access-control-allow-origin"),
     "https://attacker.example",

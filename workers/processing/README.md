@@ -255,6 +255,9 @@ specific. No login credentials or activated state are baked into the image.
 ODM uses NodeODM's multipart API and downloads the textured GLB, matching OBJ and
 `opensfm/reconstruction.json`. Brown and perspective calibration are supported;
 unsupported/disconnected reconstructions fail explicitly. ODM outputs are `Z_UP`.
+ODM tasks use `max-concurrency=1` to reduce peak memory usage on smaller servers.
+They also enable `use-3dmesh` and `skip-orthophoto`: bolt placement requires the
+full 3D model, and generating a 2.5D terrain mesh can fail on unscaled cliff captures.
 Meshroom stages original bytes with unique names, exports its textured OBJ and
 matching calibrated Meshing scene, and converts AliceVision camera/OBJ conventions
 to `Y_UP`. Supported intrinsics are pinhole, radialk1, radialk3 and Brown; camera
@@ -343,9 +346,23 @@ system. Detection consumes this bundle; reconstruction-only runs export cameras
 and empty hits without importing the detector. Prepared images come from the
 current capture directory, with FFmpeg extracting one video frame per second by default
 and a total limit of 10,000 images. SRT telemetry is preserved verbatim.
+Extracted video frames receive GPS EXIF from a matching DJI SRT sidecar in the
+same folder with the same stem (case-insensitive). The worker supports
+`latitude`/`longitude` fields with optional `abs_alt`, and legacy
+`GPS(latitude,longitude,altitude)` tuples. Coordinates are selected by SRT cue
+time, accounting for the trim start and frame sampling interval. Relative altitude
+is never substituted for absolute altitude. Missing, invalid or uncovered positions
+leave frames untagged and produce a worker warning. JPEG scan data and original
+capture files remain unchanged. DJI `.LRF` preview videos are ignored during
+preparation; their presence does not provide GPS to the reconstruction.
 
 
 ## Updating workers
+
+The production GitHub deployment workflow rebuilds and recreates `worker-odm`
+and `worker-detection` before restarting the host API. Its self-hosted runner
+requires passwordless `sudo -n docker` access and hydrated detector model weights.
+Deployment recreates workers and interrupts active processing jobs; deploy between jobs.
 
 Run from `workers/`, using the same project name, environment files and Compose
 `-f` overrides used when starting the deployment. The examples update ODM and

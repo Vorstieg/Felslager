@@ -83,11 +83,16 @@ export type Grade = {
  * @minItems 2
  * @maxItems 2
  */
-export type Point2D = [number, number];
+export type Offset2D = [number, number];
 /**
  * @minItems 2
  */
 export type Path2D = [Point2D, Point2D, ...Point2D[]];
+/**
+ * @minItems 2
+ * @maxItems 2
+ */
+export type Point2D = [number, number];
 /**
  * @minItems 2
  */
@@ -115,8 +120,8 @@ export interface FelsTopoDocument {
     tags?: string[];
     image2D?: string | null;
     backgroundFit?: 'contain' | 'cover';
-
     imageAspectRatio?: number;
+    wallAzimuth?: number;
     date?: string;
     updated?: string;
     author?: string;
@@ -130,6 +135,8 @@ export interface FelsTopoDocument {
     fixPoints?: FixPoint[];
     outlines?: Outline[];
     textLabels?: TextLabel[];
+    customIcons?: CustomTopoIcon[];
+    overlayImages?: TopoOverlayImage[];
     [k: string]: unknown;
 }
 export interface ClimbingLine {
@@ -138,7 +145,7 @@ export interface ClimbingLine {
     length?: number;
     lineStyle?: string;
     curve?: Curve;
-    labelOffset2D?: Point2D;
+    labelOffset2D?: Offset2D;
     points2D?: Path2D;
     points3D?: Path3D;
     [k: string]: unknown;
@@ -223,5 +230,30 @@ export interface TextLabel {
     color?: string;
     fontWeight?: string | number;
     textAlign2D?: 'left' | 'center' | 'right';
+    [k: string]: unknown;
+}
+export interface CustomTopoIcon {
+    id: string;
+    name?: string;
+    icon: string;
+    width?: number;
+    height?: number;
+    [k: string]: unknown;
+}
+export interface TopoOverlayImage {
+    id: string;
+    name?: string;
+    src: string;
+    position2D: Point2D;
+    width: number;
+    height: number;
+    rotation2D?: number;
+    scale2D?: number;
+    scaleX2D?: number;
+    scaleY2D?: number;
+    opacity?: number;
+    placement?: 'behind' | 'above';
+    visible?: boolean;
+    locked?: boolean;
     [k: string]: unknown;
 }

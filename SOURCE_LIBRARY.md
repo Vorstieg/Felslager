@@ -5,8 +5,8 @@ Felsstudio downloads a result, imports it into its own project filesystem, edits
 it manually, and owns publication through the authenticated `/api/fs` API.
 There is no backend editing or publication workflow under `/api/entries`.
 
-All capture and processing endpoints require a session cookie. Mutations also
-require a trusted `Origin`. Use `credentials: "include"` from Felsstudio. Worker
+All capture and processing endpoints require a session cookie. Requests accept
+any Origin or no Origin header. Use `credentials: "include"` from Felsstudio. Worker
 bearer tokens only grant access to worker endpoints.
 
 ## Capture uploads
@@ -138,7 +138,13 @@ detection. Reconstruction-only runs do not invoke the detection deployment or lo
 Both paths produce `model.glb` and `project.json` with cameras and coordinate system;
 reconstruction-only projects have an empty `hits` array. Detection runs additionally
 include detections and referenced crops. Uploaded SRT files are preserved verbatim
-under `telemetry/`; camera-specific SRT GPS data is not currently applied to frames.
+under `telemetry/`. Matching DJI SRT files (same folder and case-insensitive stem)
+provide GPS EXIF for extracted video frames using their relative cue timestamps,
+including trim offsets and the sampling interval. Supported positions use
+`latitude`/`longitude` fields or `GPS(latitude,longitude,altitude)` tuples.
+Only absolute altitude is written as EXIF altitude; `rel_alt` is not substituted.
+Frames outside valid telemetry intervals remain untagged and are logged. LRF
+preview videos are not processed as telemetry.
 
 Statuses are `queued`, `processing`, `completed`, `failed` or `cancelled`.
 Active cancellation returns `202` with `cancelRequested: true` and stage

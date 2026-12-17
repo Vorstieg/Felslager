@@ -116,7 +116,7 @@ test('documents index entries and routes with shared filter fields and aggregate
     assert.equal(area.path, 'europe/area');
     assert.deepEqual(area.ancestorPaths, ['europe'], 'plain folders count as ancestors');
     assert.equal(area.routeCount, 3);
-    assert.deepEqual(area.types.sort(), ['multi-pitch', 'sports-climbing', 'trad']);
+    assert.deepEqual(area.types, []);
     assert.deepEqual(area.grades, [gradeRank('6a'), gradeRank('6c')]);
     assert.equal(area.gradeMin, gradeRank('6a'));
     assert.equal(area.gradeMax, gradeRank('6c'));
@@ -126,6 +126,8 @@ test('documents index entries and routes with shared filter fields and aggregate
     assert.deepEqual(crag.breadcrumb, ['Hohe Wand']);
     assert.equal(crag.rockType, 'Limestone');
     assert.equal(crag.routeCount, 3);
+    assert.deepEqual(crag.types.sort(), ['multi-pitch', 'sports-climbing']);
+    assert.deepEqual(crag.tags, ['Kalk']);
 
     const route = byName.Gaisersteig;
     assert.equal(route.id.startsWith('route-'), true);
@@ -146,6 +148,32 @@ test('documents index entries and routes with shared filter fields and aggregate
     assert.equal(multi.length, 55, 'pitch lengths are summed');
     assert.equal(multi.pitchCount, 2);
     assert.deepEqual(multi._geo, { lat: 47.5, lng: 15.5 }, 'topo coordinates win over entry centroid');
+});
+
+
+test('geographic entries cannot match type or tag filters but remain searchable by name', async (t) => {
+    const { dataDir } = await fixture(t);
+    for (const kind of ['country', 'region', 'area']) {
+        await writeJson(path.join(dataDir, kind), `${kind}.json`, feature(kind, `Test ${kind}`, kind, {
+            type: ['sports-climbing'], tags: ['sunny']
+        }));
+        await writeJson(path.join(dataDir, kind, 'sector'), 'sector.json', feature('sector', 'Tagged sector', 'sector', {
+            type: ['sports-climbing'], tags: ['sunny']
+        }));
+    }
+    const docs = await buildDocuments(dataDir);
+    const geographic = docs.filter((doc) => ['country', 'region', 'area'].includes(doc.kind));
+    assert.equal(geographic.length, 4);
+    for (const doc of geographic) {
+        assert.ok(doc.name);
+        assert.ok(doc.path);
+        assert.deepEqual(doc.types, [], `${doc.kind} must not match climbing type filters`);
+        assert.deepEqual(doc.tags, [], `${doc.kind} must not match tag searches`);
+    }
+    const matches = docs.filter((doc) => doc.types.includes('sports-climbing') || doc.tags.includes('sunny'));
+    assert.ok(matches.some((doc) => doc.kind === 'crag'));
+    assert.ok(matches.some((doc) => doc.kind === 'sector'));
+    assert.ok(matches.every((doc) => ['crag', 'sector', 'route'].includes(doc.kind)));
 });
 
 test('subtrees can be indexed in isolation with their ancestor context', async (t) => {
@@ -182,6 +210,48 @@ test('an unreachable Meilisearch never throws from scheduled work', async (t) =>
     assert.equal(warnings.length, 2);
 });
 
+
+for (const kind of ['country', 'region', 'area']) {
+    test(`incremental sync does not restore ${kind} climbing tags`, async (t) => {
+        const { dataDir } = await fixture(t);
+        await writeJson(path.join(dataDir, 'europe/area'), 'area.json', feature('area', 'Hohe Wand', kind, {
+            type: ['trad'], tags: ['sunny']
+        }));
+        const updates = [];
+        const indexer = createSearchIndexer({
+            searchConfig: { url: 'http://meili.test', apiKey: '', index: 'fels' },
+            dataDir,
+            logger: { log() {}, warn(message) { assert.fail(message); } },
+            fetch: async (url, options) => {
+                const body = options.body ? JSON.parse(options.body) : null;
+                let result = {};
+                if (options.method === 'GET' && url.includes('/tasks/')) result = { status: 'succeeded' };
+                else if (options.method === 'POST' && url.endsWith('/search')) {
+                    result = {
+                        facetDistribution: {
+                            types: { 'multi-pitch': 1, 'sports-climbing': 2 },
+                            grades: { [gradeRank('6a')]: 2 },
+                            difficultyTier: { 2: 2 },
+                            scale: { uiaa: 3 }
+                        },
+                        estimatedTotalHits: 3
+                    };
+                } else if (options.method !== 'GET') {
+                    if (options.method === 'PUT') updates.push(...body);
+                    result = { taskUid: 1 };
+                }
+                return { ok: true, text: async () => JSON.stringify(result) };
+            }
+        });
+        await indexer.scheduleSync(['europe/area/crag']);
+        const ancestor = updates.find((doc) => doc.id === entryDocId('europe/area'));
+        assert.ok(ancestor, 'sync refreshes the ancestor document');
+        assert.deepEqual(ancestor.types, []);
+        assert.equal(ancestor.routeCount, 3);
+        assert.deepEqual(ancestor.grades, [gradeRank('6a')]);
+    });
+}
+
 // Runs against a real Meilisearch when MEILI_TEST_URL is set, e.g.
 // MEILI_TEST_URL=http://127.0.0.1:7700 MEILI_TEST_KEY=... npm test
 test('full re-index, incremental sync and aggregate refresh against Meilisearch', { skip: !process.env.MEILI_TEST_URL }, async (t) => {
@@ -203,6 +273,10 @@ test('full re-index, incremental sync and aggregate refresh against Meilisearch'
     const ranged = await search({ q: '', filter: `docType = "entry" AND grades ${gradeRank('6b')} TO ${gradeRank('7a')}` });
     assert.deepEqual(ranged.hits.map((h) => h.name).sort(), ['Bizepswandl', 'Hohe Wand', 'Obere Platte']);
 
+    const tagged = await search({ q: '', filter: 'docType = "entry" AND types = "multi-pitch"' });
+    assert.deepEqual(tagged.hits.map((h) => h.name).sort(), ['Bizepswandl', 'Obere Platte']);
+    assert.equal((await search({ q: 'Hohe Wand', filter: 'docType = "entry"' })).hits[0]?.kind, 'area');
+
     // Edit a topo: replace routes in the sector, then sync just that folder.
     await writeJson(path.join(dataDir, 'europe/area/crag/sector'), 'sector-topo.json', {
         routes: [{ id: 'new', name: 'Neue Linie', type: 'bouldering', grade: { scale: 'font', value: '7a', standardizedValue: '7a' } }]
@@ -211,7 +285,9 @@ test('full re-index, incremental sync and aggregate refresh against Meilisearch'
     assert.equal((await search({ q: 'Long Line', filter: 'docType = "route"' })).hits.length, 0);
     assert.equal((await search({ q: 'Neue Linie' })).hits[0]?.routeId, 'new');
     const area = (await search({ q: 'Hohe Wand', filter: 'docType = "entry"' })).hits[0];
-    assert.ok(area.types.includes('bouldering'), 'ancestor aggregates are refreshed');
+    assert.deepEqual(area.types, [], 'incremental refresh must not restore geographic tags');
+    const updatedTagged = await search({ q: '', filter: 'docType = "entry" AND types = "bouldering"' });
+    assert.deepEqual(updatedTagged.hits.map((h) => h.name).sort(), ['Bizepswandl', 'Obere Platte']);
     assert.ok(area.scales.includes('font'));
     assert.ok(area.grades.includes(routeGradeRank({ standardizedValue: '7a' }, 'bouldering')));
     assert.equal(area.gradeMax, gradeRank('6a'));
