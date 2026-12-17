@@ -110,6 +110,11 @@ export type Variant = ClimbingLine & {
     name?: string;
     [k: string]: unknown;
 };
+/**
+ * @minItems 2
+ * @maxItems 3
+ */
+export type GeoPosition = [number, number] | [number, number, number];
 
 /**
  * Route metadata and optional 2D/3D topo geometry.
@@ -181,7 +186,7 @@ export interface PathFeature {
         /**
          * @minItems 2
          */
-        coordinates: [Point3D, Point3D, ...Point3D[]];
+        coordinates: [GeoPosition, GeoPosition, ...GeoPosition[]];
         [k: string]: unknown;
     };
     [k: string]: unknown;
