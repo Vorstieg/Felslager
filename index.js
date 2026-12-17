@@ -22,8 +22,10 @@ import 'dotenv/config';
 
 const require = createRequire(import.meta.url);
 const felsSchema = require('@vorstieg/fels-types/schemas/fels');
-const ajv = new Ajv({ schemas: [felsSchema], strict: false });
+const topoSchema = require('@vorstieg/fels-types/schemas/topo');
+const ajv = new Ajv({ schemas: [felsSchema, topoSchema], strict: false });
 const validateFels = ajv.getSchema('https://schemas.vorstieg.com/fels-data/fels.schema.json');
+const validateTopo = ajv.getSchema('https://schemas.vorstieg.com/fels-data/topo.schema.json');
 const run = promisify(execFile);
 
 // Compute a deterministic SHA-256 hash of all file contents in a folder
@@ -335,14 +337,23 @@ export function createApp(config, { optimizeGlb, searchFetch } = {}) {
                     } catch {
                         return res.status(400).json({ code: 'INVALID_JSON' });
                     }
-                    if (
-                        path.basename(targetPath, '.json') === path.basename(path.dirname(targetPath)) &&
-                        !validateFels(json)
-                    ) {
+                    const folderName = path.basename(path.dirname(targetPath));
+                    const baseName = path.basename(targetPath, '.json');
+                    if (baseName === folderName && !validateFels(json)) {
                         return res.status(400).json({
                             error: 'Invalid JSON schema',
                             code: 'INVALID_SCHEMA',
                             details: validateFels.errors
+                        });
+                    }
+                    if (
+                        (baseName === `${folderName}-topo` || baseName === 'topo') &&
+                        !validateTopo(json)
+                    ) {
+                        return res.status(400).json({
+                            error: 'Invalid JSON schema',
+                            code: 'INVALID_SCHEMA',
+                            details: validateTopo.errors
                         });
                     }
                     content = JSON.stringify(json, null, 2);

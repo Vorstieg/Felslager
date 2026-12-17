@@ -718,6 +718,75 @@ test("JSON validation, image processing, GLB processing and hashes remain functi
     await readFile(path.join(f.dataDir, "assets/hash.txt"), "utf8"),
     /^[a-f0-9]{64}$/,
   );
+
+  // Topo documents (<folder>-topo.json and topo.json) are validated against topo.schema.json.
+  for (const [route, badTopo] of [
+    ["/api/fs/crag/crag-topo.json", { description: "missing routes array" }],
+    ["/api/fs/crag/crag-topo.json", { routes: [], lineOverlays: [] }],
+    [
+      "/api/fs/crag/crag-topo.json",
+      { routes: [{ id: "r1", points2D: [[1.5, 0.5], [0.5, 0.5]] }] },
+    ],
+    [
+      "/api/fs/crag/topo.json",
+      { routes: [], overlayImages: [{ id: "img-1", src: "/img.png" }] },
+    ],
+  ]) {
+    const res = await f.request(route, {
+      method: "PUT",
+      cookie: editor.cookie,
+      body: badTopo,
+    });
+    await expectCode(res, 400, "INVALID_SCHEMA");
+  }
+  const validTopo = {
+    wallAzimuth: 180,
+    image2D: "/api/fs/crag/crag-topo-background.jpg",
+    routes: [
+      {
+        id: "route-1",
+        name: "Sonnenpfeiler",
+        grade: { scale: "uiaa", value: "6+", standardizedValue: "6a" },
+        points2D: [[0.2, 0.85], [0.25, 0.3]],
+        labelOffset2D: [-0.04, 0.02],
+      },
+    ],
+    customIcons: [
+      { id: "custom-1", name: "Hut", icon: "/api/fs/crag/crag-topo-icon-custom-1.svg", width: 24, height: 24 },
+    ],
+    overlayImages: [
+      {
+        id: "img-1",
+        name: "Overview",
+        src: "/api/fs/crag/crag-topo-overlay-img-1.png",
+        position2D: [0.5, 0.5],
+        width: 200,
+        height: 120,
+        placement: "above",
+      },
+    ],
+    paths: {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          id: "path-1",
+          properties: { role: "approach" },
+          geometry: { type: "LineString", coordinates: [[16.0, 48.0], [16.01, 48.01]] },
+        },
+      ],
+    },
+  };
+  assert.equal(
+    (
+      await f.request("/api/fs/crag/crag-topo.json", {
+        method: "PUT",
+        cookie: editor.cookie,
+        body: validTopo,
+      })
+    ).status,
+    200,
+  );
   const manifest = JSON.parse(
     await readFile(path.join(f.dataDir, "manifest.json"), "utf8"),
   );
