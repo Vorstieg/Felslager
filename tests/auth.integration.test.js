@@ -120,6 +120,19 @@ test("public reads remain anonymous and shared Basic credentials cannot write", 
   });
   assert.equal(response.status, 200);
   assert.equal(await response.text(), "public content");
+  assert.equal(response.headers.get("access-control-allow-origin"), "*");
+  for (const method of ["GET", "HEAD"]) {
+    const preflight = await f.request("/api/fs/public.txt", {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://public.example",
+        "Access-Control-Request-Method": method,
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), "*");
+    assert.equal(preflight.headers.get("access-control-allow-credentials"), null);
+  }
   const session = await f.request("/api/auth/get-session");
   assert.equal(await session.json(), null);
   for (const method of ["PUT", "DELETE", "MOVE"]) {
@@ -138,12 +151,12 @@ test("public reads remain anonymous and shared Basic credentials cannot write", 
   }
 });
 
-test("capture uploads require a session and trusted Origin, without sealing or a published entry", async (t) => {
+test("capture uploads require a session, without sealing or a published entry", async (t) => {
   const f = await fixture(t);
   const editor = await f.seed();
   await expectCode(await f.request('/api/captures'), 401, 'AUTH_REQUIRED');
-  await expectCode(await f.request('/api/captures', { method: 'POST', cookie: editor.cookie,
-    headers: { Origin: 'https://attacker.example' }, body: { name: 'Survey', entryPath: 'wall' } }), 403, 'ORIGIN_NOT_ALLOWED');
+  await expectCode(await f.request('/api/captures', { method: 'POST',
+    headers: { Origin: 'https://other.example' }, body: { name: 'Survey', entryPath: 'wall' } }), 401, 'AUTH_REQUIRED');
   const response = await f.request('/api/captures', { method: 'POST', cookie: editor.cookie,
     body: { name: 'Survey', entryPath: 'region/wall' } });
   assert.equal(response.status, 201);
@@ -454,19 +467,26 @@ test("auth database cannot resolve through a symlink into public content", async
   );
 });
 
-test("application mutations validate missing and untrusted origins; preflight is explicit", async (t) => {
+test("application mutations accept any or no Origin and still require a session", async (t) => {
   const f = await fixture(t);
   const editor = await f.seed();
-  for (const value of ["", "https://attacker.example"]) {
-    await expectCode(
-      await f.request("/api/fs/public.txt", {
-        method: "DELETE",
-        cookie: editor.cookie,
-        headers: { Origin: value },
-      }),
-      403,
-      "ORIGIN_NOT_ALLOWED",
-    );
+  for (const value of [undefined, "", "https://other.example", "null"]) {
+    const headers = value === undefined ? {} : { Origin: value };
+    const url = `${f.baseURL}/api/fs/cli.txt`;
+    await expectCode(await fetch(url, {
+      method: "PUT", headers, body: "unauthorized",
+    }), 401, "AUTH_REQUIRED");
+    const response = await fetch(url, {
+      method: "PUT",
+      headers: { ...headers, Cookie: editor.cookie, "Content-Type": "text/plain" },
+      body: "from another application",
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("access-control-allow-origin"), null);
+    assert.equal(await (await fetch(url)).text(), "from another application");
+    assert.equal((await fetch(url, {
+      method: "DELETE", headers: { ...headers, Cookie: editor.cookie },
+    })).status, 200);
   }
   const allowed = await f.request("/api/fs/public.txt", {
     method: "OPTIONS",
@@ -477,6 +497,25 @@ test("application mutations validate missing and untrusted origins; preflight is
   });
   assert.equal(allowed.headers.get("access-control-allow-origin"), origin);
   assert.equal(allowed.headers.get("access-control-allow-credentials"), "true");
+  for (const [route, method] of [
+    ["/api/fs/public.txt", "PUT"],
+    ["/api/fs/public.txt", "DELETE"],
+    ["/api/fs/public.txt", "MOVE"],
+    ["/api/reviews", "GET"],
+    ["/api/reviews/review-id", "DELETE"],
+    ["/api/reviews/review-id", "POST"],
+    ["/api/fs-private", "GET"],
+  ]) {
+    const preflight = await f.request(route, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://public.example",
+        "Access-Control-Request-Method": method,
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), null);
+  }
   const rejected = await f.request("/api/admin/users", {
     method: "OPTIONS",
     headers: {

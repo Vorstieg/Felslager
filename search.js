@@ -14,8 +14,10 @@
  * Both document types share the filterable fields below, so one filter
  * expression works for crags and routes alike:
  *
- *  - `types`: climbing styles. Routes use `route.type`; entries combine their
- *    own `properties.type` with the types of all routes they contain.
+ *  - `types`: climbing styles. Routes use `route.type`; crags and sectors combine
+ *    their own `properties.type` with the types of all routes they contain.
+ *    Geographic entries keep empty `types` and `tags` so tag searches only
+ *    return climbing destinations; their names and other statistics stay indexed.
  *  - `grades`: numeric grade ranks (index in GRADE_ORDER of `standardizedValue`).
  *    Routes hold a single rank; entries hold the distinct ranks of all contained
  *    routes, so `grades 24 TO 30` reads "has a route between 6a and 6c+".
@@ -317,11 +319,13 @@ function mergeStats(target, source) {
     for (const s of source.scales) target.scales.add(s);
     target.routeCount += source.routeCount;
 }
-function statsFields(stats, ownTypes = []) {
+function statsFields(stats, properties) {
     const grades = [...stats.grades].sort((a, b) => a - b);
     const difficultyTiers = [...stats.difficultyTiers].sort((a, b) => a - b);
     const fields = {
-        types: [...new Set([...strings(ownTypes), ...stats.types])],
+        types: ['crag', 'sector'].includes(properties.kind)
+            ? [...new Set([...strings(properties.type), ...stats.types])]
+            : [],
         grades,
         difficultyTiers,
         scales: [...stats.scales],
@@ -404,7 +408,7 @@ export async function buildDocuments(dataDir, relPath = '', ancestors = null) {
                 path: rel,
                 ancestorPaths: folderPrefixes(rel),
                 breadcrumb: inherited.breadcrumb,
-                tags: strings(p.tags),
+                tags: ['crag', 'sector'].includes(p.kind) ? strings(p.tags) : [],
                 description: strings([p.description_de, p.description_en]),
                 ...(ctx.rockType ? { rockType: ctx.rockType } : {}),
                 ...(ctx.geo ? { _geo: ctx.geo } : {}),
@@ -420,7 +424,7 @@ export async function buildDocuments(dataDir, relPath = '', ancestors = null) {
             if (!d.isDirectory() || d.isSymbolicLink() || d.name.startsWith('.')) continue;
             mergeStats(stats, await crawl(rel ? `${rel}/${d.name}` : d.name, childContext));
         }
-        if (entryDoc) Object.assign(entryDoc, statsFields(stats, entry.properties.type));
+        if (entryDoc) Object.assign(entryDoc, statsFields(stats, entry.properties));
         return stats;
     }
 
@@ -564,7 +568,7 @@ export function createSearchIndexer({ searchConfig, dataDir, logger = console, f
             scales: new Set(Object.keys(dist.scale ?? {})),
             routeCount: result.estimatedTotalHits ?? result.totalHits ?? 0
         };
-        const fields = statsFields(stats, ancestor.entry.properties.type);
+        const fields = statsFields(stats, ancestor.entry.properties);
         if (!fields.grades.length) Object.assign(fields, { gradeMin: null, gradeMax: null });
         await client.run('PUT', `/indexes/${index}/documents?primaryKey=id`, [
             { id: entryDocId(ancestor.path), ...fields }

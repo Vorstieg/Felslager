@@ -181,23 +181,27 @@ export function createApp(config, { optimizeGlb, searchFetch } = {}) {
     app.set('trust proxy', config.trustProxy || false);
     app.use('/api/tiles', createTileRouter(config));
     app.use((req, res, next) => {
-        const publicRead = req.path.startsWith('/api/fs') && ['GET', 'HEAD'].includes(req.method);
+        const method = req.method === 'OPTIONS' ? req.headers['access-control-request-method'] : req.method;
+        const publicRead = (req.path === '/api/fs' || req.path.startsWith('/api/fs/')) && ['GET', 'HEAD'].includes(method);
+        const publicReviewSubmission =
+            method === 'POST' &&
+            (req.path === '/api/reviews' || req.path === '/api/reviews/');
+        const publicRequest = publicRead || publicReviewSubmission;
         const origin = req.headers.origin;
         res.vary('Origin');
         if (config.trustedOrigins.includes(origin)) {
             res.setHeader('Access-Control-Allow-Origin', origin);
             res.setHeader('Access-Control-Allow-Credentials', 'true');
             res.setHeader('Access-Control-Expose-Headers', 'ETag');
-        } else if (publicRead) res.setHeader('Access-Control-Allow-Origin', '*');
+        } else if (publicRequest) {
+            res.setHeader('Access-Control-Allow-Origin', '*');
+            res.setHeader('Access-Control-Expose-Headers', 'ETag');
+        }
         if (req.method === 'OPTIONS') {
-            if (!config.trustedOrigins.includes(origin))
-                return res.status(403).json({ code: 'ORIGIN_NOT_ALLOWED' });
             res.setHeader('Access-Control-Allow-Methods', 'GET,HEAD,PUT,DELETE,MOVE,POST');
             res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Destination,Accept');
             return res.sendStatus(204);
         }
-        if (!['GET', 'HEAD'].includes(req.method) && !config.trustedOrigins.includes(origin) && !req.path.startsWith('/api/processing/worker/'))
-            return res.status(403).json({ code: 'ORIGIN_NOT_ALLOWED' });
         next();
     });
     const authMethods = {
