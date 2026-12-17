@@ -68,20 +68,14 @@ test('anonymous immutable submissions, private inbox, authenticated access, and 
   const persisted = await (await f.request(`/api/reviews/${review.id}`, { headers: { Cookie: f.cookie } })).json();
   assert.equal(persisted.name, review.name);
   assert.deepEqual(await readFile(path.join(f.directory, 'private', 'reviews', review.id, 'archive.zip')), bytes);
-  for (const publicOrigin of ['https://untrusted.test', '', 'null']) {
-    for (const route of ['/api/reviews', '/api/reviews/']) {
-      const preflight = await f.request(route, { method: 'OPTIONS', headers: {
-        Origin: publicOrigin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type'
-      } });
-      assert.equal(preflight.status, 204);
-      assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
-      assert.match(preflight.headers.get('access-control-allow-methods'), /POST/);
-      assert.match(preflight.headers.get('access-control-allow-headers'), /Content-Type/i);
-      const submitted = await f.request(route, { method: 'POST', headers: { Origin: publicOrigin, 'Content-Type': 'application/zip' }, body: bytes });
-      assert.equal(submitted.status, 201);
-      assert.equal(submitted.headers.get('access-control-allow-origin'), '*');
-      assert.equal(submitted.headers.get('access-control-allow-credentials'), null);
-    }
+  for (const untrustedOrigin of ['https://untrusted.test', '', 'null']) {
+    const preflight = await f.request('/api/reviews', { method: 'OPTIONS', headers: {
+      Origin: untrustedOrigin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type'
+    } });
+    assert.equal(preflight.status, 403);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), null);
+    const denied = await f.request('/api/reviews', { method: 'POST', headers: { Origin: untrustedOrigin, 'Content-Type': 'application/zip' }, body: bytes });
+    assert.equal(denied.status, 403);
   }
   const cliSubmission = await fetch(`${f.url}/api/reviews`, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: bytes });
   assert.equal(cliSubmission.status, 201);
@@ -168,7 +162,7 @@ test('deleting a pending review removes its archive and metadata and requires au
   const route = `/api/reviews/${review.id}`;
   const headers = { Cookie: f.cookie };
   assert.equal((await f.request(route, { method: 'DELETE' })).status, 401);
-  assert.equal((await f.request(route, { method: 'DELETE', headers: { ...headers, Origin: 'https://untrusted.test' } })).status, 204);
+  assert.equal((await f.request(route, { method: 'DELETE', headers: { ...headers, Origin: 'https://untrusted.test' } })).status, 403);
   assert.equal((await f.request('/api/reviews/not-a-uuid', { method: 'DELETE', headers })).status, 404);
   assert.equal((await f.request(route, { method: 'DELETE', headers })).status, 204);
   assert.equal((await f.request(route, { method: 'DELETE', headers })).status, 204);

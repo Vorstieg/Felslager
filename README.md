@@ -27,9 +27,9 @@ Use `credentials: "include"` for auth requests and content writes. Send JSON wit
 | `POST /api/auth/sign-out`           | Body: `{}`; invalidates the session                                    |
 | `GET /api/auth/get-session`         | Returns `{ user, session }`, or `null` when logged out                 |
 | `GET`, `HEAD /api/fs/...`           | Public reads                                                           |
-| `PUT`, `MOVE`, `DELETE /api/fs/...` | Require a valid session                                                |
+| `PUT`, `MOVE`, `DELETE /api/fs/...` | Require a valid session (and trusted `Origin` for browser requests)    |
 
-Application data endpoints accept requests with any Origin or no Origin header; curl does not need to supply one. Browser CORS permissions remain limited to configured trusted origins, public filesystem reads, and anonymous review submissions. Authentication endpoints also apply Better Auth’s own origin checks.
+Non-browser clients such as `curl` (sending neither `Origin` nor `Sec-Fetch-Site`) do not need to supply an `Origin` header. Browser mutations require a configured trusted `Origin`, and CORS permissions remain limited to configured trusted origins and public `/api/fs` reads. Authentication endpoints also apply Better Auth’s own origin checks.
 
 For `MOVE`, the `Destination` header is a path relative to the content root, for example `/austria/renamed.json`. A `401` on a content write means the user must log in again. Uploaded documents are sandboxed; preserve the content security headers at the reverse proxy.
 
@@ -51,7 +51,7 @@ owns manual editing, and publishes through authenticated `/api/fs` writes.
 
 ## Review submissions
 
-Anonymous clients may `POST /api/reviews` with an `application/zip` v1 review package (500 MB request and expanded-content ceiling, 10 MB JSON manifest ceiling). Submissions and their CORS preflights accept any Origin, including requests without an Origin header. No rate limiting is applied. All review reads and deletions require an existing authenticated account.
+Anonymous clients may `POST /api/reviews` with an `application/zip` v1 review package (500 MB request and expanded-content ceiling, 10 MB JSON manifest ceiling). No rate limiting is applied. Browser submissions require a trusted `Origin`; non-browser clients without `Origin`/`Sec-Fetch-Site` are accepted. All review reads and deletions require an existing authenticated account.
 
 - `GET /api/reviews`: inbox metadata, newest first.
 - `GET /api/reviews/:id`: metadata and affected-file actions.

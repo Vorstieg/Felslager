@@ -3,7 +3,7 @@
   "info": {
     "title": "Felslager API",
     "version": "1.0.0",
-    "description": "API contract derived from the current Express implementation. Browser clients use credentials: include. Application data endpoints accept any Origin or no Origin header. Authentication endpoints apply Better Auth origin checks. Browser CORS permissions remain limited to trusted origins and public operations. Public filesystem reads allow anonymous access; captures, processing and review reads require a session. Production cookie names use the __Secure- prefix. Public signup and password recovery are not exposed. Paths in private APIs reject traversal, hidden components, backslashes and symlinks. OpenAPI cannot express slash-spanning filesystem paths or the HTTP MOVE method directly: path describes the wildcard and x-move records that operation. Express also handles HEAD for GET routes and global OPTIONS preflight (204; CORS headers are supplied only for public operations or a trusted Origin). Error codes depend on the endpoint; auth errors are supplied by Better Auth."
+    "description": "API contract derived from the current Express implementation. Browser clients use credentials: include. Browser mutations require an exact trusted Origin (requests carrying Origin or Sec-Fetch-Site); non-browser clients such as curl without Origin/Sec-Fetch-Site are accepted. Public filesystem reads allow anonymous access; captures, processing and review reads require a session. Production cookie names use the __Secure- prefix. Public signup and password recovery are not exposed. Paths in private APIs reject traversal, hidden components, backslashes and symlinks. OpenAPI cannot express slash-spanning filesystem paths or the HTTP MOVE method directly: path describes the wildcard and x-move records that operation. Express also handles HEAD for GET routes and global OPTIONS preflight (204 for trusted Origin or public /api/fs reads, 403 otherwise). Error codes depend on the endpoint; auth errors are supplied by Better Auth."
   },
   "servers": [
     {
@@ -100,7 +100,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -206,7 +206,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -290,7 +290,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -368,7 +368,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -438,7 +438,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -535,7 +535,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -614,7 +614,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -706,7 +706,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -825,7 +825,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -936,7 +936,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -1034,7 +1034,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -1107,7 +1107,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -1202,7 +1202,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -1281,7 +1281,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -1392,7 +1392,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -1510,7 +1510,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -1598,7 +1598,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -1681,7 +1681,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -1796,7 +1796,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -1885,7 +1885,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -2003,7 +2003,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -2108,7 +2108,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -2217,7 +2217,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -2322,7 +2322,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -2447,7 +2447,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -2582,7 +2582,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -2661,8 +2661,13 @@
           "Reviews"
         ],
         "summary": "submit review",
-        "description": "Anonymous submission and its CORS preflight accept any Origin or no Origin header. ZIP and expanded contents at most 500 MiB; review.json at most 10 MiB. Manifest requires version=1, draft.name (nonblank, at most 500 characters), assets array and actions array. Move actions require destination. No public files are modified.",
+        "description": "Anonymous submission requires a trusted Origin for browser requests; non-browser clients without Origin/Sec-Fetch-Site are accepted. ZIP and expanded contents at most 500 MiB; review.json at most 10 MiB. Manifest requires version=1, draft.name (nonblank, at most 500 characters), assets array and actions array. Move actions require destination. No public files are modified.",
         "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          }
+        ],
         "responses": {
           "201": {
             "description": "Success",
@@ -2685,7 +2690,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -2788,7 +2793,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -2863,7 +2868,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -2942,7 +2947,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -3028,7 +3033,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -3116,7 +3121,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Origin or path forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -3351,7 +3356,7 @@
         "schema": {
           "type": "string"
         },
-        "description": "Optional. Trusted origins receive browser CORS credentials support; authentication endpoints also apply Better Auth origin checks."
+        "description": "Optional for non-browser clients (such as curl). When present, or on browser requests carrying Sec-Fetch-Site, it must exactly match a configured trusted frontend origin."
       },
       "Run": {
         "name": "X-Processing-Run",
