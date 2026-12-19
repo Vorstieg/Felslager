@@ -70,6 +70,9 @@ def reconstruct_job(job: dict):
 
 
 def detect_job(job: dict):
+    if job["startStep"] == "photo":
+        from .detection.photo import process_photo
+        return process_photo(job)
     work = Path(job["sourceWorkPath"] if job["startStep"] in {"detecting", "positioning"} else job["workPath"])
     artifact = json.loads((work / "artifact.json").read_text())
     if (artifact.get("version") != 1 or artifact.get("engine") != job["engine"]

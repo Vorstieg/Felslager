@@ -63,6 +63,7 @@ def predict_tiles_batched(
     tile_bboxes: list[list[int]],
     conf_threshold: float = 0.3,
     batch_size: int = 32,
+    progress=None,
 ) -> list[Detection]:
     """Run batched YOLO inference on tiles and remap to full-image coordinates.
 
@@ -73,6 +74,8 @@ def predict_tiles_batched(
     names = None
 
     for i in range(0, len(tiles), batch_size):
+        if progress:
+            progress(i, len(tiles))
         chunk_tiles = tiles[i : i + batch_size]
         chunk_bboxes = tile_bboxes[i : i + batch_size]
 
@@ -148,6 +151,7 @@ def predict_tiled(
     conf_threshold: float = 0.3,
     nms_iou_threshold: float = 0.5,
     batch_size: int = 32,
+    progress=None,
 ) -> FrameResult:
     """Run batched tiled inference on an image.
 
@@ -167,7 +171,7 @@ def predict_tiled(
     tiles = extract_tiles(image, tile_bboxes)
 
     raw_detections = predict_tiles_batched(
-        model, tiles, tile_bboxes, conf_threshold=conf_threshold, batch_size=batch_size
+        model, tiles, tile_bboxes, conf_threshold=conf_threshold, batch_size=batch_size, progress=progress
     )
     merged = merge_detections_nms(raw_detections, iou_threshold=nms_iou_threshold)
 

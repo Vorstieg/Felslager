@@ -1,3 +1,4 @@
+import { registerPhotos } from './processing-photos.js';
 import express from 'express';
 import { processingOptions, resolveProcessingOptions } from './processing-options.js';
 import fs from 'node:fs';
@@ -13,12 +14,14 @@ export function createProcessingRouter(config, auth, { captures, results }) {
   const router = express.Router();
   const jobDir = (id) => path.join(directory, id);
   const prefect = createPrefect(config);
-  const read = async (id) => {
-    if (!uuid.test(id)) throw Object.assign(new Error('JOB_NOT_FOUND'), { status: 404 });
+  const readPhoto = id => read(id, true);
+  const readWorker = id => id.startsWith('photo-') ? readPhoto(id) : read(id);
+  const read = async (id, photo = false) => {
+    if (photo ? !id.startsWith('photo-') || !uuid.test(id.slice(6)) : !uuid.test(id)) throw Object.assign(new Error('JOB_NOT_FOUND'), { status: 404 });
     let job;
     try { job = JSON.parse(await fs.promises.readFile(path.join(jobDir(id), 'job.json'), 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') throw Object.assign(new Error('JOB_NOT_FOUND'), { status: 404 }); throw error; }
-    const result = await results.find(job);
+    const result = photo ? job.result : await results.find(job);
     if (result) {
       return { ...job, status: 'completed', stage: 'completed', progress: 100 };
     }
@@ -78,6 +81,7 @@ export function createProcessingRouter(config, auth, { captures, results }) {
     }
   };
   const availableSteps = async (job) => {
+    if (job.startStep === 'photo') return [];
     if (!['completed', 'failed', 'cancelled'].includes(job.status)) return [];
     const steps = [];
     try { await captures.metadata(job.captureId); steps.push('preparing'); }
@@ -92,10 +96,11 @@ export function createProcessingRouter(config, auth, { captures, results }) {
     return steps;
   };
   const describe = async (job) => ({ ...summary(job), availableStartSteps: await availableSteps(job) });
-  const admit = async (job) => {
+  const admit = async (job, prepare) => {
     await fs.promises.mkdir(jobDir(job.id), { mode: 0o700 });
     let run;
     try {
+      await prepare?.();
       run = await prefect.create(job);
       job.flowRunId = run.id;
       await save(job);
@@ -117,6 +122,7 @@ export function createProcessingRouter(config, auth, { captures, results }) {
       const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers), returnHeaders: true });
       for (const cookie of session.headers.getSetCookie()) res.append('Set-Cookie', cookie);
       if (!session.response) return res.status(401).json({ code: 'AUTH_REQUIRED' });
+      req.userId = session.response.user?.id;
       next();
     } catch (error) { next(error); }
   };
@@ -150,9 +156,11 @@ export function createProcessingRouter(config, auth, { captures, results }) {
   router.use(async (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    if (req.path.startsWith('/worker/')) return requireWorker(req, res, next);
+    if (req.path.toLowerCase().startsWith('/worker/')) return requireWorker(req, res, next);
     return requireSession(req, res, next);
   });
+
+  registerPhotos(router, { directory, jobDir, readPhoto, admit, prefect, requireRun, save });
 
   router.get('/options', (req, res) => res.json(processingOptions));
 
@@ -257,8 +265,9 @@ export function createProcessingRouter(config, auth, { captures, results }) {
   });
 
   router.get('/worker/:id', async (req, res) => {
-    const job = await read(req.params.id);
+    const job = await readWorker(req.params.id);
     requireRun(req, job);
+    if (job.startStep === 'photo') return res.json({ ...summary(job), inputPath: path.join(jobDir(job.id), 'photo') });
     await fs.promises.mkdir(workDir(job), { recursive: true, mode: 0o700 });
     const step = job.startStep;
     const reusesArtifacts = job.sourceProcessingId && step !== 'preparing'
@@ -277,7 +286,7 @@ export function createProcessingRouter(config, auth, { captures, results }) {
   });
 
   router.post('/worker/:id/progress', express.json({ limit: '8kb' }), async (req, res) => {
-    const job = await read(req.params.id);
+    const job = await readWorker(req.params.id);
     requireRun(req, job);
     const progress = Number(req.body?.progress);
     const stages = new Set(['starting', 'preparing', 'uploading_to_odm', 'reconstructing', 'downloading', 'detecting', 'positioning', 'finalizing']);
