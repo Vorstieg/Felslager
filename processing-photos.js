@@ -33,6 +33,12 @@ function photoOptions(query) {
 export function registerPhotos(router, { directory, jobDir, readPhoto, admit, prefect, requireRun, save }) {
   const remove = id => fs.rm(jobDir(id), { recursive: true, force: true });
   const input = id => path.join(jobDir(id), 'photo');
+  const inputsDir = id => path.join(jobDir(id), 'inputs');
+  const stitchedPath = id => path.join(jobDir(id), 'stitched.jpg');
+  const cleanInputs = id => Promise.all([
+    fs.rm(input(id), { force: true }),
+    fs.rm(inputsDir(id), { recursive: true, force: true })
+  ]);
   const owned = async req => {
     const job = await readPhoto(req.params.id);
     if (!req.userId || job.owner !== req.userId) fail('JOB_NOT_FOUND', 404);
@@ -65,16 +71,57 @@ export function registerPhotos(router, { directory, jobDir, readPhoto, admit, pr
     await admit(job, () => fs.writeFile(input(job.id), req.body, { mode: 0o600, flag: 'wx' }));
     res.status(202).json(describe(job));
   });
+  router.post('/photos/stitch', express.json({ limit: '4kb' }), async (req, res) => {
+    if (!req.userId) fail('AUTH_REQUIRED', 401);
+    const stitchMode = req.body?.stitchMode ?? 'auto';
+    if (!['auto', 'panorama', 'scans'].includes(stitchMode)) fail('INVALID_STITCH_MODE');
+    const maxDimension = req.body?.maxDimension === undefined ? 4096 : Number(req.body.maxDimension);
+    if (!Number.isInteger(maxDimension) || maxDimension < 800 || maxDimension > 6000) fail('INVALID_DIMENSION');
+    const job = { id: 'photo-' + crypto.randomUUID(), owner: req.userId,
+      options: { mode: 'stitch', stitchMode, maxDimension },
+      startStep: 'photo', phase: 'detection', status: 'uploading', stage: 'uploading', progress: 0,
+      createdAt: new Date().toISOString() };
+    await fs.mkdir(inputsDir(job.id), { recursive: true, mode: 0o700 });
+    await save(job);
+    res.status(201).json(describe(job));
+  });
+  router.put('/photos/stitch/:id/files/:index', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '50mb', inflate: false }), async (req, res) => {
+    const job = await owned(req);
+    if (job.options?.mode !== 'stitch' || job.status !== 'uploading') fail('JOB_NOT_EDITABLE', 409);
+    const index = Number(req.params.index);
+    if (!Number.isInteger(index) || index < 0 || index >= 20) fail('INVALID_PHOTO_INDEX');
+    if (!Buffer.isBuffer(req.body) || !req.body.length) fail('INVALID_PHOTO');
+    const target = path.join(inputsDir(job.id), String(index).padStart(3, '0') + '.img');
+    await fs.writeFile(target, req.body, { mode: 0o600 });
+    res.sendStatus(204);
+  });
+  router.post('/photos/stitch/:id/start', async (req, res) => {
+    const job = await owned(req);
+    if (job.options?.mode !== 'stitch' || job.status !== 'uploading') fail('JOB_NOT_EDITABLE', 409);
+    const files = (await fs.readdir(inputsDir(job.id)).catch(() => [])).filter(f => f.endsWith('.img'));
+    if (files.length < 2) fail('TOO_FEW_PHOTOS');
+    const queued = { ...job, status: 'queued', stage: 'queued', progress: 0 };
+    await admit(queued);
+    res.status(202).json(describe(queued));
+  });
+  router.get('/photos/:id/image', async (req, res) => {
+    const job = await owned(req);
+    if (job.options?.mode !== 'stitch' || job.status !== 'completed') fail('RESULT_NOT_READY', 409);
+    const file = stitchedPath(job.id);
+    await fs.access(file).catch(() => fail('RESULT_NOT_FOUND', 404));
+    res.type('image/jpeg');
+    res.sendFile(path.resolve(file));
+  });
   router.get('/photos/:id', async (req, res) => {
     const job = await owned(req);
-    if (['failed', 'cancelled'].includes(job.status)) await fs.rm(input(job.id), { force: true });
+    if (['failed', 'cancelled'].includes(job.status)) await cleanInputs(job.id);
     res.json(describe(job));
   });
   router.post('/photos/:id/cancel', async (req, res) => {
     const job = await owned(req);
     if (['queued', 'processing'].includes(job.status) && !job.cancelRequested) {
       await prefect.state(job.flowRunId, job.status === 'queued' ? 'CANCELLED' : 'CANCELLING');
-      await fs.rm(input(job.id), { force: true });
+      await cleanInputs(job.id);
     }
     res.json(describe(await owned(req)));
   });
@@ -82,6 +129,21 @@ export function registerPhotos(router, { directory, jobDir, readPhoto, admit, pr
     const job = await owned(req);
     if (['queued', 'processing'].includes(job.status)) fail('JOB_IN_USE', 409);
     await remove(job.id);
+    res.sendStatus(204);
+  });
+  router.post('/worker/:id/photo/image', express.raw({ type: 'image/jpeg', limit: '30mb', inflate: false }), async (req, res) => {
+    const job = await readPhoto(req.params.id);
+    requireRun(req, job);
+    if (job.options?.mode !== 'stitch') fail('INVALID_RESULT');
+    const width = Number(req.headers['x-image-width']);
+    const height = Number(req.headers['x-image-height']);
+    const count = Number(req.headers['x-image-count']);
+    if (!Buffer.isBuffer(req.body) || !req.body.length ||
+        !Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0 ||
+        !Number.isInteger(count) || count < 2) fail('INVALID_RESULT');
+    await fs.writeFile(stitchedPath(job.id), req.body, { mode: 0o600 });
+    await cleanInputs(job.id);
+    await save({ ...job, result: { width, height, count }, status: 'completed', progress: 100, stage: 'completed' });
     res.sendStatus(204);
   });
   router.post('/worker/:id/photo', express.json({ limit: '4mb' }), async (req, res) => {

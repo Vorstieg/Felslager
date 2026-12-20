@@ -21,6 +21,7 @@ export function createProcessingRouter(config, auth, { captures, results }) {
     let job;
     try { job = JSON.parse(await fs.promises.readFile(path.join(jobDir(id), 'job.json'), 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') throw Object.assign(new Error('JOB_NOT_FOUND'), { status: 404 }); throw error; }
+    if (job.status === 'uploading') return job;
     const result = photo ? job.result : await results.find(job);
     if (result) {
       return { ...job, status: 'completed', stage: 'completed', progress: 100 };
@@ -97,7 +98,7 @@ export function createProcessingRouter(config, auth, { captures, results }) {
   };
   const describe = async (job) => ({ ...summary(job), availableStartSteps: await availableSteps(job) });
   const admit = async (job, prepare) => {
-    await fs.promises.mkdir(jobDir(job.id), { mode: 0o700 });
+    await fs.promises.mkdir(jobDir(job.id), { recursive: true, mode: 0o700 });
     let run;
     try {
       await prepare?.();
@@ -267,7 +268,9 @@ export function createProcessingRouter(config, auth, { captures, results }) {
   router.get('/worker/:id', async (req, res) => {
     const job = await readWorker(req.params.id);
     requireRun(req, job);
-    if (job.startStep === 'photo') return res.json({ ...summary(job), inputPath: path.join(jobDir(job.id), 'photo') });
+    if (job.startStep === 'photo') {
+      return res.json({ ...summary(job), inputPath: path.join(jobDir(job.id), job.options?.mode === 'stitch' ? 'inputs' : 'photo') });
+    }
     await fs.promises.mkdir(workDir(job), { recursive: true, mode: 0o700 });
     const step = job.startStep;
     const reusesArtifacts = job.sourceProcessingId && step !== 'preparing'

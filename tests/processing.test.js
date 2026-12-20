@@ -472,3 +472,49 @@ test('depth structure detection jobs validate mode and return polylines with tra
   const completed = await (await f.request('/api/processing/photos/' + id)).json();
   assert.deepEqual(completed, { id, status: 'completed', result, progress: 100 });
 });
+
+test('multi-photo stitch jobs upload inputs, return stitched JPEG, and clean up inputs', async t => {
+  const f = await fixture(t);
+  const bad = await f.request('/api/processing/photos/stitch', {
+    method: 'POST', body: { stitchMode: 'invalid' }
+  });
+  assert.equal(bad.status, 400);
+  const created = await f.request('/api/processing/photos/stitch', {
+    method: 'POST', body: { stitchMode: 'panorama', maxDimension: 3200 }
+  });
+  assert.equal(created.status, 201);
+  const { id } = await created.json();
+  // Starting with fewer than 2 photos is rejected
+  assert.equal((await f.request('/api/processing/photos/stitch/' + id + '/start', { method: 'POST' })).status, 400);
+  for (let i = 0; i < 2; i++) {
+    const up = await f.request('/api/processing/photos/stitch/' + id + '/files/' + i, {
+      method: 'PUT', bytes: 'img-' + i, headers: { 'Content-Type': 'image/jpeg' }
+    });
+    assert.equal(up.status, 204);
+  }
+  const started = await f.request('/api/processing/photos/stitch/' + id + '/start', { method: 'POST' });
+  assert.equal(started.status, 202);
+  const job = await (await f.claim()).json();
+  assert.deepEqual(job.options, { mode: 'stitch', stitchMode: 'panorama', maxDimension: 3200 });
+  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const submit = await f.request('/api/processing/worker/' + id + '/photo/image', {
+    method: 'POST',
+    bytes: fakeJpeg,
+    headers: {
+      Authorization: 'Bearer test-worker',
+      'X-Processing-Run': job.flowRunId,
+      'Content-Type': 'image/jpeg',
+      'X-Image-Width': '2400',
+      'X-Image-Height': '1200',
+      'X-Image-Count': '2'
+    }
+  });
+  assert.equal(submit.status, 204);
+  await assert.rejects(fs.stat(job.inputPath), { code: 'ENOENT' });
+  const status = await (await f.request('/api/processing/photos/' + id)).json();
+  assert.deepEqual(status, { id, status: 'completed', result: { width: 2400, height: 1200, count: 2 }, progress: 100 });
+  const imgRes = await f.request('/api/processing/photos/' + id + '/image');
+  assert.equal(imgRes.status, 200);
+  assert.deepEqual(Buffer.from(await imgRes.arrayBuffer()), fakeJpeg);
+  assert.equal((await f.request('/api/processing/photos/' + id, { method: 'DELETE' })).status, 204);
+});
