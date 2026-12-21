@@ -55,6 +55,9 @@ services:
     build:
       context: ./processing
       target: detection
+    environment:
+      <<: *worker-env
+      DEPTH_MODEL_PATH: /app/models/depth_anything_v2_small.onnx
     volumes:
       - *processing-mount
       - *capture-mount
