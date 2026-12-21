@@ -76,3 +76,52 @@ def test_reject_animated_png(tmp_path):
     )
     with pytest.raises(ValueError, match="still photograph"):
         photo.load_photo(path)
+
+
+def test_project_detections_to_panorama_deduplicates_overlap(tmp_path, monkeypatch):
+    import cv2 as cv
+    from felslager_processing.detection import stitch
+
+    # Create a rich synthetic textured wall panorama (800x400) and two overlapping 500x400 crops
+    rng = np.random.default_rng(42)
+    pano = np.full((400, 800, 3), 140, dtype=np.uint8)
+    for _ in range(350):
+        x, y = int(rng.integers(10, 790)), int(rng.integers(10, 390))
+        r = int(rng.integers(4, 18))
+        color = tuple(int(c) for c in rng.integers(40, 230, size=3))
+        cv.circle(pano, (x, y), r, color, -1)
+
+    left_path = tmp_path / "000.img"
+    right_path = tmp_path / "001.img"
+    Image.fromarray(cv.cvtColor(pano[:, 0:500], cv.COLOR_BGR2RGB)).save(left_path, format="JPEG", quality=95)
+    Image.fromarray(cv.cvtColor(pano[:, 300:800], cv.COLOR_BGR2RGB)).save(right_path, format="JPEG", quality=95)
+
+    # Bolt at pano x=400, y=200 appears in BOTH left (x=400) and right (x=100);
+    # another bolt at pano x=650, y=150 appears only in right (x=350).
+    def fake_detect(p, confidence=0.25, iou=0.5, multi_scale=False):
+        if p == left_path:
+            return {
+                "width": 500,
+                "height": 400,
+                "detections": [{"bbox": [390.0, 190.0, 410.0, 210.0], "class": "bolt", "confidence": 0.72}],
+            }
+        return {
+            "width": 500,
+            "height": 400,
+            "detections": [
+                {"bbox": [90.0, 190.0, 110.0, 210.0], "class": "bolt", "confidence": 0.91},
+                {"bbox": [340.0, 140.0, 360.0, 160.0], "class": "anchor", "confidence": 0.85},
+            ],
+        }
+
+    monkeypatch.setattr(stitch, "detect_photo", fake_detect)
+    projected = stitch.project_detections_to_panorama([left_path, right_path], pano)
+    assert len(projected) == 2
+    by_class = {d["class"]: d for d in projected}
+    assert by_class["bolt"]["confidence"] == pytest.approx(0.91)
+    bx1, by1, bx2, by2 = by_class["bolt"]["bbox"]
+    assert abs((bx1 + bx2) / 2 - 400.0) < 3.0
+    assert abs((by1 + by2) / 2 - 200.0) < 3.0
+    ax1, ay1, ax2, ay2 = by_class["anchor"]["bbox"]
+    assert abs((ax1 + ax2) / 2 - 650.0) < 3.0
+    assert abs((ay1 + ay2) / 2 - 150.0) < 3.0
