@@ -72,11 +72,38 @@ def process_photo(job: dict):
     options = job["options"]
     api.report_progress(job_id, "detecting", 0)
     if options.get("mode") == "stitch":
+        if options.get("detectBolts"):
+            from .stitch import stitch_photos_with_detections
+            jpeg_bytes, width, height, count, detections = stitch_photos_with_detections(
+                path,
+                stitch_mode=options.get("stitchMode", "auto"),
+                max_dimension=options.get("maxDimension", 6000),
+                confidence=options.get("confidence", 0.25),
+                progress=lambda value: api.report_progress(job_id, "detecting", value),
+            )
+            api.request(
+                "POST",
+                f"/worker/{job_id}/photo/image",
+                data=jpeg_bytes,
+                headers={
+                    "Content-Type": "image/jpeg",
+                    "X-Image-Width": str(width),
+                    "X-Image-Height": str(height),
+                    "X-Image-Count": str(count),
+                    "X-Finalize": "false",
+                },
+            )
+            api.request(
+                "POST",
+                f"/worker/{job_id}/photo",
+                json={"width": width, "height": height, "count": count, "detections": detections},
+            )
+            return
         from .stitch import stitch_photos
         jpeg_bytes, width, height, count = stitch_photos(
             path,
             stitch_mode=options.get("stitchMode", "auto"),
-            max_dimension=options.get("maxDimension", 4096),
+            max_dimension=options.get("maxDimension", 6000),
             progress=lambda value: api.report_progress(job_id, "detecting", value),
         )
         api.request(

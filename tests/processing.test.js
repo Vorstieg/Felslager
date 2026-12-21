@@ -518,3 +518,46 @@ test('multi-photo stitch jobs upload inputs, return stitched JPEG, and clean up 
   assert.deepEqual(Buffer.from(await imgRes.arrayBuffer()), fakeJpeg);
   assert.equal((await f.request('/api/processing/photos/' + id, { method: 'DELETE' })).status, 204);
 });
+
+test('multi-photo stitch with detectBolts accepts two-step image + projected detections finalize', async t => {
+  const f = await fixture(t);
+  const created = await f.request('/api/processing/photos/stitch', {
+    method: 'POST', body: { stitchMode: 'auto', maxDimension: 6000, detectBolts: true, confidence: 0.25 }
+  });
+  assert.equal(created.status, 201);
+  const { id } = await created.json();
+  for (let i = 0; i < 2; i++) {
+    const up = await f.request('/api/processing/photos/stitch/' + id + '/files/' + i, {
+      method: 'PUT', bytes: 'img-' + i, headers: { 'Content-Type': 'image/jpeg' }
+    });
+    assert.equal(up.status, 204);
+  }
+  assert.equal((await f.request('/api/processing/photos/stitch/' + id + '/start', { method: 'POST' })).status, 202);
+  const job = await (await f.claim()).json();
+  assert.deepEqual(job.options, { mode: 'stitch', stitchMode: 'auto', maxDimension: 6000, detectBolts: true, confidence: 0.25 });
+  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const imgUpload = await f.request('/api/processing/worker/' + id + '/photo/image', {
+    method: 'POST',
+    bytes: fakeJpeg,
+    headers: {
+      Authorization: 'Bearer test-worker',
+      'X-Processing-Run': job.flowRunId,
+      'Content-Type': 'image/jpeg',
+      'X-Image-Width': '6000',
+      'X-Image-Height': '3000',
+      'X-Image-Count': '2',
+      'X-Finalize': 'false'
+    }
+  });
+  assert.equal(imgUpload.status, 204);
+  const detections = [{ bbox: [100, 200, 120, 220], class: 'bolt', confidence: 0.91 }];
+  const finalize = await f.request('/api/processing/worker/' + id + '/photo', {
+    method: 'POST',
+    body: { width: 6000, height: 3000, count: 2, detections },
+    headers: { Authorization: 'Bearer test-worker', 'X-Processing-Run': job.flowRunId }
+  });
+  assert.equal(finalize.status, 204);
+  await assert.rejects(fs.stat(job.inputPath), { code: 'ENOENT' });
+  const status = await (await f.request('/api/processing/photos/' + id)).json();
+  assert.deepEqual(status, { id, status: 'completed', result: { width: 6000, height: 3000, count: 2, detections }, progress: 100 });
+});
