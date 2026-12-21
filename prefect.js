@@ -19,7 +19,7 @@ export function createPrefect(config) {
     request,
     state: (id, type) => request(`/flow_runs/${id}/set_state`, { state: { type }, force: true }),
     create: async (job) => {
-      const deployment = await request(['detecting', 'positioning'].includes(job.startStep)
+      const deployment = await request(['detecting', 'positioning', 'photo'].includes(job.startStep)
         ? '/deployments/name/Felslager%20detection/detection'
         : `/deployments/name/Felslager%20reconstruction/reconstruct-${job.engine}`);
       // Bind the run to private storage before making it eligible for execution.

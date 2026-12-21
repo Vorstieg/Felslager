@@ -19,7 +19,7 @@ async function fixture(t, overrides = {}) {
   await fs.mkdir(config.dataDir);
   const captures = createCaptureLibrary(config), results = createProcessingResults(config);
   const auth = { api: { getSession: async ({ headers }) => ({ headers: new Headers(),
-    response: headers.has('x-no-session') ? null : { user: {} } }) } };
+    response: headers.has('x-no-session') ? null : { user: { id: headers.get('x-user') || 'contributor' } } }) } };
   const app = express();
   app.use('/api/captures', createCapturesRouter(captures, auth));
   let router = createProcessingRouter(config, auth, { captures: captures, results });
@@ -393,4 +393,128 @@ test('artifact-only reruns remain usable after the original capture is deleted',
     assert.equal(worker.sourceWorkPath, claim.workPath);
     if (step === 'positioning') assert.equal(await fs.readFile(worker.detectionsPath, 'utf8'), '{"frames": []}');
   }
+});
+
+test('private photo jobs use detection directly, return upright boxes and discard the upload', async t => {
+  const f = await fixture(t);
+  const bytes = Buffer.from('original bytes');
+  const post = (query, headers) => f.request('/api/processing/photos?' + query, {
+    method: 'POST', bytes, headers: { 'Content-Type': 'image/jpeg', ...headers }
+  });
+  assert.equal((await post('', { 'x-no-session': '1' })).status, 401);
+  assert.equal((await post('', { 'Content-Type': 'text/plain' })).status, 400);
+  for (const invalid of ['confidence=0', 'iou=NaN', 'multiScale=yes', 'points=[[1,1,0]]', 'points=[[1,2,1]]'])
+    assert.equal((await post(invalid)).status, 400);
+  const response = await post('confidence=.4&iou=.6&multiScale=true');
+  assert.equal(response.status, 202);
+  const { id } = await response.json();
+  const url = '/api/processing/photos/' + id;
+  assert.equal((await f.request(url, { headers: { 'x-user': 'someone-else' } })).status, 404);
+  assert.equal((await f.request('/api/processing/' + id)).status, 404);
+  assert.deepEqual(await (await f.request('/api/processing')).json(), []);
+  const job = await (await f.claim()).json();
+  assert.equal(f.prefect.runs.get(job.flowRunId).deployment, 'detection');
+  assert.deepEqual(job.options, { confidence: .4, iou: .6, multiScale: true });
+  assert.deepEqual(await fs.readFile(job.inputPath), bytes);
+  const result = { width: 1200, height: 900, detections: [{ bbox: [2,3,4,5], class: 'anchor', confidence: .92 }] };
+  const submit = run => f.request('/api/processing/worker/' + id + '/photo', { method: 'POST', body: result,
+    headers: { Authorization: 'Bearer test-worker', 'X-Processing-Run': run } });
+  assert.equal((await submit('inactive')).status, 409);
+  assert.equal((await submit(job.flowRunId)).status, 204);
+  await assert.rejects(fs.stat(job.inputPath), { code: 'ENOENT' });
+  f.restart();
+  assert.deepEqual(await (await f.request(url)).json(), { id, status: 'completed', result, progress: 100 });
+  assert.equal((await f.request(url, { method: 'DELETE' })).status, 204);
+  assert.equal((await f.request(url)).status, 404);
+});
+
+test('photo refinement prompts and cancellation use the same private worker contract', async t => {
+  const f = await fixture(t);
+  const points = [[0.1, 0.4, 1], [1, 0, 0]];
+  const response = await f.request('/api/processing/photos?points=' + encodeURIComponent(JSON.stringify(points)), {
+    method: 'POST', bytes: 'photo', headers: { 'Content-Type': 'image/png' }
+  });
+  const { id } = await response.json();
+  const job = await (await f.claim()).json();
+  assert.deepEqual(job.options, { points });
+  const url = '/api/processing/photos/' + id;
+  assert.equal((await f.request(url, { method: 'DELETE' })).status, 409);
+  assert.equal((await (await f.request(url + '/cancel', { method: 'POST' })).json()).cancelRequested, true);
+  assert.equal((await f.worker('/' + id, job, 'GET')).status, 409);
+  await assert.rejects(fs.stat(job.inputPath), { code: 'ENOENT' });
+});
+
+test('depth structure detection jobs validate mode and return polylines with trace guidance', async t => {
+  const f = await fixture(t);
+  const bad = await f.request('/api/processing/photos?mode=unknown', {
+    method: 'POST', bytes: 'photo', headers: { 'Content-Type': 'image/png' }
+  });
+  assert.equal(bad.status, 400);
+  const response = await f.request('/api/processing/photos?mode=structures', {
+    method: 'POST', bytes: 'photo', headers: { 'Content-Type': 'image/png' }
+  });
+  assert.equal(response.status, 202);
+  const { id } = await response.json();
+  const job = await (await f.claim()).json();
+  assert.deepEqual(job.options, { mode: 'structures' });
+  const result = {
+    width: 1200,
+    height: 800,
+    lines: [[[100, 100], [600, 300], [1000, 500]]],
+    guide: { width: 4, height: 3, data: Buffer.alloc(12, 128).toString('base64') }
+  };
+  const submit = await f.request('/api/processing/worker/' + id + '/photo', {
+    method: 'POST',
+    body: result,
+    headers: { Authorization: 'Bearer test-worker', 'X-Processing-Run': job.flowRunId }
+  });
+  assert.equal(submit.status, 204);
+  const completed = await (await f.request('/api/processing/photos/' + id)).json();
+  assert.deepEqual(completed, { id, status: 'completed', result, progress: 100 });
+});
+
+test('multi-photo stitch jobs upload inputs, return stitched JPEG, and clean up inputs', async t => {
+  const f = await fixture(t);
+  const bad = await f.request('/api/processing/photos/stitch', {
+    method: 'POST', body: { stitchMode: 'invalid' }
+  });
+  assert.equal(bad.status, 400);
+  const created = await f.request('/api/processing/photos/stitch', {
+    method: 'POST', body: { stitchMode: 'panorama', maxDimension: 3200 }
+  });
+  assert.equal(created.status, 201);
+  const { id } = await created.json();
+  // Starting with fewer than 2 photos is rejected
+  assert.equal((await f.request('/api/processing/photos/stitch/' + id + '/start', { method: 'POST' })).status, 400);
+  for (let i = 0; i < 2; i++) {
+    const up = await f.request('/api/processing/photos/stitch/' + id + '/files/' + i, {
+      method: 'PUT', bytes: 'img-' + i, headers: { 'Content-Type': 'image/jpeg' }
+    });
+    assert.equal(up.status, 204);
+  }
+  const started = await f.request('/api/processing/photos/stitch/' + id + '/start', { method: 'POST' });
+  assert.equal(started.status, 202);
+  const job = await (await f.claim()).json();
+  assert.deepEqual(job.options, { mode: 'stitch', stitchMode: 'panorama', maxDimension: 3200 });
+  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const submit = await f.request('/api/processing/worker/' + id + '/photo/image', {
+    method: 'POST',
+    bytes: fakeJpeg,
+    headers: {
+      Authorization: 'Bearer test-worker',
+      'X-Processing-Run': job.flowRunId,
+      'Content-Type': 'image/jpeg',
+      'X-Image-Width': '2400',
+      'X-Image-Height': '1200',
+      'X-Image-Count': '2'
+    }
+  });
+  assert.equal(submit.status, 204);
+  await assert.rejects(fs.stat(job.inputPath), { code: 'ENOENT' });
+  const status = await (await f.request('/api/processing/photos/' + id)).json();
+  assert.deepEqual(status, { id, status: 'completed', result: { width: 2400, height: 1200, count: 2 }, progress: 100 });
+  const imgRes = await f.request('/api/processing/photos/' + id + '/image');
+  assert.equal(imgRes.status, 200);
+  assert.deepEqual(Buffer.from(await imgRes.arrayBuffer()), fakeJpeg);
+  assert.equal((await f.request('/api/processing/photos/' + id, { method: 'DELETE' })).status, 204);
 });

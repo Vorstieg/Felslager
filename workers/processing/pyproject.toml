@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-detection = ["ultralytics>=8.4.13", "torch", "torchvision"]
+detection = ["ultralytics>=8.4.13", "torch", "torchvision", "onnxruntime>=1.22.0"]
 
 [[tool.uv.index]]
 name = "pytorch-cu124"

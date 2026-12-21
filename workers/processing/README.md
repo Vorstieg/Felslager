@@ -5,6 +5,39 @@ inference. It has no labeling or training workflow. Reconstruction and detection
 run separately as Prefect deployments. Felslager owns private captures, progress
 and result downloads; Prefect owns scheduling and execution state.
 
+## Private single-photo jobs
+
+The detection deployment also accepts a single contributor-owned wall photo.
+Deploy the API and worker together with shared private processing storage.
+The detector uses the existing BOLT_MODEL_PATH. For rock outlines, mount
+SAM 2.1 Tiny weights locally and set SAM_MODEL_PATH to the absolute path
+of `sam2.1_t.pt` in the worker. No checkpoint is downloaded by the photo job.
+
+Send raw JPEG, PNG or WebP bytes with matching Content-Type and session cookie
+to `POST /api/processing/photos`. The limit is 50 MiB and 64 million pixels.
+An accepted request returns HTTP 202 with `id`, `status` and `progress` (0–100).
+Poll `GET /api/processing/photos/{id}` until completed, failed or cancelled.
+Only the owner can read, cancel or delete these jobs. They are excluded from
+the capture library and never produce a publication or reconstruction.
+
+* For bolts, query parameters are `confidence` (0.01–1, default 0.3), `iou`
+  (0–1, default 0.5) and `multiScale` (default false). Inference covers
+  overlapping 640 px tiles at native resolution. Multi-scale adds a 1.5× pass
+  and merges detections by class in the original pixel space. On completion
+  `result` contains width, height and detections. Each detection has class
+  (bolt, anchor or belay), confidence and bbox [left, top, right, bottom].
+* For a rock outline, supply `points` instead as a URL-encoded JSON array
+  of up to 32 [x, y, label] prompts, normalized to [0, 1]. Label 1 includes,
+  0 excludes. Include at least one positive point. The result contains width,
+  height and outline, a list of [x, y] pixels. Resubmit all points to refine.
+
+All coordinates use an upright EXIF-corrected image with the origin at top left.
+Worker callbacks use the standard run header and bearer token. A successful
+`POST /api/processing/worker/{id}/photo` stores the result and removes the input.
+Cancel via `POST /api/processing/photos/{id}/cancel`. Remove a terminal job with
+`DELETE /api/processing/photos/{id}`. An hourly sweep expires abandoned queued
+or terminal jobs after a day when Prefect is reachable.
+
 ## Prefect execution
 
 Each engine serves `Felslager reconstruction/reconstruct-<engine>`; the detector

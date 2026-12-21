@@ -19,8 +19,11 @@ ACTIVE_RUN_ID = None
 
 
 def request(method: str, path: str, **kwargs):
+    headers = {"Authorization": f"Bearer {TOKEN}", "X-Processing-Run": ACTIVE_RUN_ID or ""}
+    if "headers" in kwargs:
+        headers.update(kwargs.pop("headers") or {})
     response = requests.request(method, API + path,
-        headers={"Authorization": f"Bearer {TOKEN}", "X-Processing-Run": ACTIVE_RUN_ID or ""},
+        headers=headers,
         timeout=kwargs.pop("timeout", 60), **kwargs)
     if response.status_code in {404, 409}:
         raise JobCancelled("Processing run is no longer active")
