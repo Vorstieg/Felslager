@@ -270,9 +270,12 @@ def guidance_map(
 
 def detect_structures(path: Path, max_lines: int = 6) -> dict:
     """Detect large rock structure polylines and a trace guidance map in upright pixel space."""
-    weights = Path(os.environ.get("DEPTH_MODEL_PATH", "models/depth_anything_v2_small.onnx"))
+    default_weights = Path(__file__).resolve().parents[2] / "models" / "depth_anything_v2_small.onnx"
+    weights = Path(os.environ.get("DEPTH_MODEL_PATH") or default_weights)
     if not weights.is_file():
-        raise FileNotFoundError("Configure DEPTH_MODEL_PATH with depth_anything_v2_small.onnx")
+        raise FileNotFoundError(
+            f"Configure DEPTH_MODEL_PATH with depth_anything_v2_small.onnx (checked {weights})"
+        )
     original = cv.cvtColor(np.asarray(load_photo(path)), cv.COLOR_RGB2BGR)
     height, width = original.shape[:2]
     ratio = min(1.0, 1200 / max(width, height))
