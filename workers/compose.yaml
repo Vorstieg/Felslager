@@ -55,6 +55,15 @@ services:
     build:
       context: ./processing
       target: detection
+    volumes:
+      - *processing-mount
+      - *capture-mount
+      - type: bind
+        source: ${DEPTH_MODEL_HOST_PATH:-./processing/models/depth_anything_v2_small.onnx}
+        target: /app/models/depth_anything_v2_small.onnx
+        read_only: true
+        bind:
+          create_host_path: false
     command: ["--role", "detection"]
 
   worker-odm:
