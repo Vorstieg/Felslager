@@ -18,6 +18,7 @@ import { createSearchIndexer } from './search.js';
 import { createProcessingRouter } from './processing.js';
 import { createCaptureLibrary, createCapturesRouter } from './capture-library.js';
 import { createProcessingResults } from './processing-results.js';
+import { createScanAssignmentsRouters } from './scan-assignments.js';
 import 'dotenv/config';
 
 const require = createRequire(import.meta.url);
@@ -198,7 +199,7 @@ export function createApp(config, { optimizeGlb, searchFetch } = {}) {
         }
         if (req.method === 'OPTIONS') {
             if (!trusted && !publicRead) return res.status(403).json({ code: 'ORIGIN_NOT_ALLOWED' });
-            res.setHeader('Access-Control-Allow-Methods', trusted ? 'GET,HEAD,PUT,DELETE,MOVE,POST' : 'GET,HEAD');
+            res.setHeader('Access-Control-Allow-Methods', trusted ? 'GET,HEAD,PUT,PATCH,DELETE,MOVE,POST' : 'GET,HEAD');
             res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Destination,Accept');
             return res.sendStatus(204);
         }
@@ -219,6 +220,9 @@ export function createApp(config, { optimizeGlb, searchFetch } = {}) {
     });
     app.all('/api/auth/{*path}', toNodeHandler(auth));
     app.use('/api/reviews', createReviewRouter(config, auth));
+    const { scansRouter, usersRouter } = createScanAssignmentsRouters(service.db, auth);
+    app.use('/api/scan-assignments', scansRouter);
+    app.use('/api/users', usersRouter);
     const DATA_DIR = fs.realpathSync(config.dataDir);
     const contained = (p) => p === DATA_DIR || p.startsWith(DATA_DIR + path.sep);
     const captures = createCaptureLibrary(config);

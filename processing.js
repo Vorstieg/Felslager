@@ -1,4 +1,5 @@
 import { registerPhotos } from './processing-photos.js';
+import { registerPhotoFeedback } from './photo-feedback.js';
 import express from 'express';
 import { processingOptions, resolveProcessingOptions } from './processing-options.js';
 import fs from 'node:fs';
@@ -161,6 +162,7 @@ export function createProcessingRouter(config, auth, { captures, results }) {
     return requireSession(req, res, next);
   });
 
+  registerPhotoFeedback(router, config);
   registerPhotos(router, { directory, jobDir, readPhoto, admit, prefect, requireRun, save });
 
   router.get('/options', (req, res) => res.json(processingOptions));
