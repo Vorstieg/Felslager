@@ -19,6 +19,7 @@ export function loadConfig(env = process.env) {
     reviewDir: env.REVIEW_DIR ? path.resolve(env.REVIEW_DIR) : undefined,
     processingDir: env.PROCESSING_DIR ? path.resolve(env.PROCESSING_DIR) : undefined,
     captureDir: env.CAPTURE_DIR ? path.resolve(env.CAPTURE_DIR) : undefined,
+    feedbackDir: env.FEEDBACK_DIR ? path.resolve(env.FEEDBACK_DIR) : undefined,
     captureMaxFileBytes: Number(env.CAPTURE_MAX_FILE_BYTES || 20 * 1024 ** 3),
     captureMaxDatasetBytes: Number(env.CAPTURE_MAX_DATASET_BYTES || 100 * 1024 ** 3),
     boltWorkerToken: env.BOLT_WORKER_TOKEN || '',

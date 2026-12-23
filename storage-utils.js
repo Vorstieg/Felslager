@@ -13,10 +13,16 @@ export function relativePath(value) {
 }
 export function privateRoot(config, setting, fallback) {
   const root = path.resolve(config[setting] || path.join(path.dirname(config.databasePath), fallback));
+  const peerRoots = [
+    ['captureDir', 'captures'],
+    ['processingDir', 'processing'],
+    ['feedbackDir', 'feedback']
+  ]
+    .filter(([key]) => key !== setting)
+    .map(([key, name]) => config[key] || path.join(path.dirname(config.databasePath), name));
   const protectedPaths = [config.dataDir, fileURLToPath(new URL('.', import.meta.url)), config.databasePath,
     config.reviewDir || path.join(path.dirname(config.databasePath), 'reviews'),
-    ...(setting === 'processingDir' ? [config.captureDir || path.join(path.dirname(config.databasePath), 'captures')] :
-      [config.processingDir || path.join(path.dirname(config.databasePath), 'processing')])];
+    ...peerRoots];
   const check = (candidate) => {
     for (const p of protectedPaths) {
       const resolved = fs.existsSync(p) ? fs.realpathSync(p) : path.resolve(p);
