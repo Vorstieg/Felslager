@@ -18,10 +18,11 @@ def test_camera_center_and_off_center_pixel_ray(tmp_path):
     scene(tmp_path)
     cameras = camera_records(convert_cameras(tmp_path, {'nested/photo.jpg': 'image_000000.jpg'}))
     camera = cameras['image_000000.jpg']
-    np.testing.assert_allclose(camera['center'], [1, 2, 3])
-    np.testing.assert_allclose(camera_ray(camera, (55, 38), (80, 100)), [0, 0, 1])
-    ray = np.array([1., 1., 1.]); ray /= np.linalg.norm(ray)
-    np.testing.assert_allclose(camera_ray(camera, (105, 98), (80, 100)), ray)
+    # COLMAP Z-up (1, 2, 3) maps to OBJ Y-up (1, 3, -2) and forward (0, 0, 1) -> (0, 1, 0).
+    np.testing.assert_allclose(camera['center'], [1, 3, -2])
+    np.testing.assert_allclose(camera_ray(camera, (55, 38), (80, 100)), [0, 1, 0], atol=1e-12)
+    ray = np.array([1., 1., -1.]); ray /= np.linalg.norm(ray)
+    np.testing.assert_allclose(camera_ray(camera, (105, 98), (80, 100)), ray, atol=1e-12)
 
 
 @pytest.mark.parametrize('camera', ['FISHEYE 100 80 50 50 50 40',
@@ -85,7 +86,7 @@ def test_adapter_runs_cli_and_converts_outputs(tmp_path, monkeypatch, quality, m
     monkeypatch.setattr(module, 'run_batch', run)
     output = reconstruct(images, out, Mock(), Mock(), options={"quality": quality})
     glb, calibration, names, detection_mesh = output.model, output.cameras, output.names, output.detection_mesh
-    assert output.coordinate_system == 'Z_UP'
+    assert output.coordinate_system == 'Y_UP'
     assert glb.read_bytes()[:4] == b'glTF'
     assert glb == detection_mesh
     assert len(names) == 2
