@@ -180,12 +180,17 @@ def reconstruct(images: Path, out: Path, check_cancelled, progress, options=None
     # Suppress interactive warnings in unattended containers, retaining crash
     # reports in the private job directory for administrator diagnostics.
     quality = (options or {}).get('quality', 'standard')
-    model_command = {'preview': '-calculatePreviewModel', 'standard': '-calculateNormalModel', 'detailed': '-calculateHighModel'}[quality]
+    model_command, max_triangles = {
+        'preview': ('-calculatePreviewModel', '500000'),
+        'standard': ('-calculateNormalModel', '1500000'),
+        'detailed': ('-calculateHighModel', '3000000'),
+    }[quality]
     command = [executable, '-silent', wine_path(crash_reports),
                '-headless', '-set', 'appQuitOnError=true', '-stdConsole',
                '-writeProgress', wine_path(progress_file), '2', '-newScene',
                '-addFolder', wine_path(staged), '-align', '-selectMaximalComponent',
-               '-setReconstructionRegionAuto', model_command, '-calculateTexture',
+               '-setReconstructionRegionAuto', model_command, '-simplify', max_triangles,
+               '-calculateTexture',
                '-exportSelectedModel', wine_path(mesh), wine_path(presets[0]),
                '-exportRegistration', wine_path(registration / 'registration.txt'), wine_path(presets[1]),
                '-quit']
