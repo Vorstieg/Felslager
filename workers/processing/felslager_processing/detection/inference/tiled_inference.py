@@ -73,6 +73,8 @@ def predict_tiles_batched(
     all_detections = []
     names = None
 
+    use_half = torch.cuda.is_available() and torch.cuda.get_device_capability()[0] >= 7
+
     for i in range(0, len(tiles), batch_size):
         if progress:
             progress(i, len(tiles))
@@ -82,6 +84,7 @@ def predict_tiles_batched(
         results = model.predict(
             source=chunk_tiles,
             conf=conf_threshold,
+            half=use_half,
             save=False,
             verbose=False,
         )

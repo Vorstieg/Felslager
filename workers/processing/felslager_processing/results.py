@@ -1,5 +1,6 @@
 """Package private editor results for either processing role."""
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -44,7 +45,10 @@ def finish_result(job: dict, artifact: dict, images: Path, detect: bool = False)
         if "detector" in project:
             project["processing"]["detector"] = project.pop("detector")
         project_path.write_text(json.dumps(project))
-        shutil.copy2(glb, staged / "model.glb")
+        try:
+            os.link(glb, staged / "model.glb")
+        except OSError:
+            shutil.copy2(glb, staged / "model.glb")
         if (source / "telemetry").is_dir():
             shutil.copytree(source / "telemetry", staged / "telemetry")
         client.check_cancelled(job["id"])

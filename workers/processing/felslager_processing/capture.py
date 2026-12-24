@@ -1,7 +1,10 @@
 """Prepare photos, video frames and telemetry from an original capture."""
 import hashlib
 import json
+import math
 from pathlib import Path
+import shutil
+import subprocess
 
 from . import api as client
 from .artifacts import artifact_path
@@ -9,6 +12,38 @@ from .errors import ReconstructionError
 from .engines.common import IMAGE_EXTENSIONS, run_batch
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
+
+
+def _keyframe_interval_supports_skip(video: Path, interval: float) -> bool:
+    """Return True when video keyframes occur at least as frequently as `interval`."""
+    if interval < 1 or not shutil.which("ffprobe"):
+        return False
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "packet=pts_time,flags",
+             "-read_intervals", "%+10", "-of", "csv=p=0", str(video)],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if result.returncode != 0:
+        return False
+    times = []
+    for line in result.stdout.splitlines():
+        parts = line.strip().split(",")
+        if len(parts) < 2 or not parts[1].startswith("K"):
+            continue
+        try:
+            value = float(parts[0])
+        except ValueError:
+            continue
+        if math.isfinite(value):
+            times.append(value)
+    if len(times) < 2:
+        return False
+    gaps = [b - a for a, b in zip(times, times[1:]) if b > a]
+    return bool(gaps) and max(gaps) <= interval + 0.1
 
 
 def prepare_capture(job: dict, source: Path, work: Path) -> Path:
@@ -50,8 +85,9 @@ def prepare_capture(job: dict, source: Path, work: Path) -> Path:
         interval = options.get("videoFrameIntervalSeconds", 1)
         trim = ["-ss", str(start)] if start else []
         duration = ["-t", str(end - start)] if end is not None else []
+        skip = ["-skip_frame", "nokey"] if _keyframe_interval_supports_skip(original, interval) else []
         try:
-            run_batch(["ffmpeg", "-nostdin", "-v", "error", *trim, "-i", str(original), *duration,
+            run_batch(["ffmpeg", "-nostdin", "-v", "error", *skip, *trim, "-i", str(original), *duration,
                        "-vf", f"fps={1 / interval:g}", "-frames:v", "10001", "-q:v", "2", str(directory / "%06d.jpg")],
                       work / f"video-{key}.log", lambda: client.check_cancelled(job["id"]))
         except ReconstructionError as error:

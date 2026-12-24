@@ -65,7 +65,8 @@ def test_adapter_runs_cli_and_converts_outputs(tmp_path, monkeypatch, quality, m
         assert image.is_symlink()
         image.with_suffix('.jpg.cache').write_text('sidecar')
         assert not list(images.glob('*.cache'))
-        assert command[4:6] == ['-set', 'appQuitOnError=true']
+        assert command[4:7] == ['-set', 'appQuitOnError=true', '-stdConsole']
+        assert '-save' not in command
         assert '-align' in command and '-calculateTexture' in command
         assert model_command in command
         assert wine_path(out / 'model.obj') in command

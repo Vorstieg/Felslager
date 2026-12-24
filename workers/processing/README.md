@@ -279,9 +279,12 @@ remote headless host needs an operator-provided remote desktop/login session.
 Epic notes that login can require an in-container browser; add the browser
 appropriate to your login flow to the RealityScan image if required. Verify
 `nvidia-smi`, `vulkaninfo --summary` and the CLI under the service account before
-submitting a real job. Some host/container driver combinations require extra
-Vulkan ICD/library mounts described in Epic's guide; these are deployment
-specific. No login credentials or activated state are baked into the image.
+submitting a real job. Some host/container driver combinations require extra Vulkan ICD/library mounts
+described in Epic's guide; add `-f compose.yaml -f compose.vulkan.yaml` to bind-mount
+the host's NVIDIA Vulkan/EGL manifests (`/usr/share/vulkan/icd.d/nvidia_icd.json`,
+`/usr/share/vulkan/implicit_layer.d/nvidia_layers.json`, and
+`/usr/share/glvnd/egl_vendor.d/10_nvidia.json`). No login credentials or activated
+state are baked into the image.
 
 ## Reconstruction and camera conventions
 

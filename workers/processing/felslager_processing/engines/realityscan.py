@@ -182,15 +182,13 @@ def reconstruct(images: Path, out: Path, check_cancelled, progress, options=None
     quality = (options or {}).get('quality', 'standard')
     model_command = {'preview': '-calculatePreviewModel', 'standard': '-calculateNormalModel', 'detailed': '-calculateHighModel'}[quality]
     command = [executable, '-silent', wine_path(crash_reports),
-               '-headless', '-set', 'appQuitOnError=true',
+               '-headless', '-set', 'appQuitOnError=true', '-stdConsole',
                '-writeProgress', wine_path(progress_file), '2', '-newScene',
                '-addFolder', wine_path(staged), '-align', '-selectMaximalComponent',
-               '-save', wine_path(out / 'project.rsproj'),
                '-setReconstructionRegionAuto', model_command, '-calculateTexture',
-               '-save', wine_path(out / 'project.rsproj'),
                '-exportSelectedModel', wine_path(mesh), wine_path(presets[0]),
                '-exportRegistration', wine_path(registration / 'registration.txt'), wine_path(presets[1]),
-               '-save', wine_path(out / 'project.rsproj'), '-quit']
+               '-quit']
     try:
         run_batch(command, out / 'realityscan.log', check_cancelled, poll=monitor)
     except ReconstructionError as error:

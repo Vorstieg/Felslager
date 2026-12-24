@@ -1,4 +1,5 @@
 """Bolt inference and calibrated projection onto the reconstruction mesh."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -61,65 +62,75 @@ def run_detection(job_id: str, images: Path, model_path: Path, model_glb: Path, 
     if not exported_cameras:
         raise ReconstructionError("Reconstructed cameras do not match any uploaded images")
     client.report_progress(job_id, stage, 78, 0, total_images)
+    work_items = []
     for image_index, image_path in enumerate(image_paths, start=1):
-        client.check_cancelled(job_id)
         relative = image_path.relative_to(images).as_posix()
-        camera_name = image_names.get(relative, image_path.name)
-        cam = cameras.get(camera_name)
-        if not cam:
+        cam = cameras.get(image_names.get(relative, image_path.name))
+        work_items.append((image_index, image_path, relative, cam))
+
+    with ThreadPoolExecutor(max_workers=1) as io_pool:
+        next_load = None
+        for idx, (image_index, image_path, relative, cam) in enumerate(work_items):
+            client.check_cancelled(job_id)
+            if not cam:
+                if image_index % 10 == 0 or image_index == total_images:
+                    client.report_progress(job_id, stage, 78 + round(20 * image_index / total_images), image_index, total_images)
+                continue
+            image = next_load.result() if next_load is not None else cv2.imread(str(image_path))
+            next_load = None
+            for lookahead in work_items[idx + 1:]:
+                if lookahead[3] is not None:
+                    next_load = io_pool.submit(cv2.imread, str(lookahead[1]))
+                    break
+            if image is None:
+                raise ReconstructionError(f"Could not read reconstructed source image: {relative}")
+            if cached is None:
+                result = predict_tiled(model, image, tile_size=640, overlap_ratio=detection_options.get("tileOverlap", 0.2),
+                                       conf_threshold=detection_options.get("confidence", 0.25),
+                                       nms_iou_threshold=detection_options.get("suppressionIoU", 0.5), batch_size=32)
+                records = [{"bbox_xyxy": [float(x) for x in det.bbox_xyxy], "confidence": float(det.confidence), "class_name": det.class_name} for det in result.detections]
+            else:
+                records = cached[relative]
+            detections = []
+            for original in records:
+                bbox = original['bbox_xyxy']
+                confidence = original['confidence']
+                class_name = original['class_name']
+                record = {"bbox_xyxy": bbox, "confidence": confidence, "class_name": class_name}
+                detections.append(record)
+                if class_name.lower() not in {"bolt", "anchor", "belay"}:
+                    continue
+                x = (bbox[0] + bbox[2]) / 2
+                y = (bbox[1] + bbox[3]) / 2
+                supported_detections += 1
+                direction = camera_ray(cam, (x, y), image.shape)
+                intersection = projector.intersect(cam["center"], direction)
+                if intersection is None:
+                    record["mapping"] = "no_surface_hit"
+                    continue
+                point, camera_distance, normal_dot = intersection
+                record.update(mapping="mapped", hitIndex=len(hits))
+                x1, y1 = max(0, int(x) - 160), max(0, int(y) - 160)
+                x2, y2 = min(image.shape[1], int(x) + 160), min(image.shape[0], int(y) + 160)
+                crop_name = f"hit_{len(hits):05d}.jpg"
+                crop = image[y1:y2, x1:x2].copy()
+                cv2.circle(crop, (int(x) - x1, int(y) - y1), 18, (0, 255, 255), 2)
+                if not cv2.imwrite(str(out / crop_name), crop):
+                    raise ReconstructionError("Could not write a detection crop")
+                pixel = np.array([x * cam["width"] / image.shape[1], y * cam["height"] / image.shape[0]])
+                edge_dist = float(np.linalg.norm((pixel - [cam["width"] / 2, cam["height"] / 2]) / [cam["width"], cam["height"]]))
+                hits.append({"pos": point.tolist(), "cam_pos": cam["center"].tolist(), "conf": confidence, "class": class_name, "img": relative, "crop": crop_name, "uv": [x, y], "cam_dist": camera_distance, "normal_dot": normal_dot, "edge_dist": edge_dist,
+                             "positioning": {"method": "vertex" if placement_method == "vertex" else "triangle",
+                                             "surfacePosition": point.tolist(), "ray": direction.tolist(),
+                                             "calibrationPixel": pixel.tolist(),
+                                             "incidenceAngleDeg": float(np.degrees(np.arccos(np.clip(normal_dot, 0, 1))))}})
+                if len(hits) >= 1500:
+                    break
+            frame_results.append({"image": relative, "detections": detections})
             if image_index % 10 == 0 or image_index == total_images:
                 client.report_progress(job_id, stage, 78 + round(20 * image_index / total_images), image_index, total_images)
-            continue
-        image = cv2.imread(str(image_path))
-        if image is None:
-            raise ReconstructionError(f"Could not read reconstructed source image: {relative}")
-        if cached is None:
-            result = predict_tiled(model, image, tile_size=640, overlap_ratio=detection_options.get("tileOverlap", 0.2),
-                                   conf_threshold=detection_options.get("confidence", 0.25),
-                                   nms_iou_threshold=detection_options.get("suppressionIoU", 0.5), batch_size=32)
-            records = [{"bbox_xyxy": [float(x) for x in det.bbox_xyxy], "confidence": float(det.confidence), "class_name": det.class_name} for det in result.detections]
-        else:
-            records = cached[relative]
-        detections = []
-        for original in records:
-            bbox = original['bbox_xyxy']
-            confidence = original['confidence']
-            class_name = original['class_name']
-            record = {"bbox_xyxy": bbox, "confidence": confidence, "class_name": class_name}
-            detections.append(record)
-            if class_name.lower() not in {"bolt", "anchor", "belay"}:
-                continue
-            x = (bbox[0] + bbox[2]) / 2
-            y = (bbox[1] + bbox[3]) / 2
-            supported_detections += 1
-            direction = camera_ray(cam, (x, y), image.shape)
-            intersection = projector.intersect(cam["center"], direction)
-            if intersection is None:
-                record["mapping"] = "no_surface_hit"
-                continue
-            point, camera_distance, normal_dot = intersection
-            record.update(mapping="mapped", hitIndex=len(hits))
-            x1, y1 = max(0, int(x) - 160), max(0, int(y) - 160)
-            x2, y2 = min(image.shape[1], int(x) + 160), min(image.shape[0], int(y) + 160)
-            crop_name = f"hit_{len(hits):05d}.jpg"
-            crop = image[y1:y2, x1:x2].copy()
-            cv2.circle(crop, (int(x) - x1, int(y) - y1), 18, (0, 255, 255), 2)
-            if not cv2.imwrite(str(out / crop_name), crop):
-                raise ReconstructionError("Could not write a detection crop")
-            pixel = np.array([x * cam["width"] / image.shape[1], y * cam["height"] / image.shape[0]])
-            edge_dist = float(np.linalg.norm((pixel - [cam["width"] / 2, cam["height"] / 2]) / [cam["width"], cam["height"]]))
-            hits.append({"pos": point.tolist(), "cam_pos": cam["center"].tolist(), "conf": confidence, "class": class_name, "img": relative, "crop": crop_name, "uv": [x, y], "cam_dist": camera_distance, "normal_dot": normal_dot, "edge_dist": edge_dist,
-                         "positioning": {"method": "vertex" if placement_method == "vertex" else "triangle",
-                                         "surfacePosition": point.tolist(), "ray": direction.tolist(),
-                                         "calibrationPixel": pixel.tolist(),
-                                         "incidenceAngleDeg": float(np.degrees(np.arccos(np.clip(normal_dot, 0, 1))))}})
             if len(hits) >= 1500:
                 break
-        frame_results.append({"image": relative, "detections": detections})
-        if image_index % 10 == 0 or image_index == total_images:
-            client.report_progress(job_id, stage, 78 + round(20 * image_index / total_images), image_index, total_images)
-        if len(hits) >= 1500:
-            break
     (out / "detections.json").write_text(json.dumps({"frames": frame_results, "calibration": calibrated, "detector": detector}, indent=2))
     project = {"detector": detector, "name": job_name, "hits": hits, "gps": [], "cameras": exported_cameras, "coordinateSystem": coordinate_system,
                "mapping": {"detections": supported_detections, "mapped": len(hits),

@@ -1,0 +1,23 @@
+# Optional host Vulkan/EGL ICD mounts for RealityScan when NVIDIA Container Toolkit
+# does not expose the host's NVIDIA Vulkan/EGL manifests inside the container.
+services:
+  worker-realityscan:
+    volumes:
+      - type: bind
+        source: /usr/share/vulkan/icd.d/nvidia_icd.json
+        target: /usr/share/vulkan/icd.d/nvidia_icd.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /usr/share/vulkan/implicit_layer.d/nvidia_layers.json
+        target: /usr/share/vulkan/implicit_layer.d/nvidia_layers.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+        target: /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+        read_only: true
+        bind:
+          create_host_path: false
