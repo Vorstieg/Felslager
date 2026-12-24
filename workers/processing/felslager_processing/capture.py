@@ -10,6 +10,7 @@ from . import api as client
 from .artifacts import artifact_path
 from .errors import ReconstructionError
 from .engines.common import IMAGE_EXTENSIONS, run_batch
+from .gps_exif import find_matching_srt, tag_video_frames
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
 
@@ -97,6 +98,7 @@ def prepare_capture(job: dict, source: Path, work: Path) -> Path:
             raise ReconstructionError(f"Video contains no usable frames: {name}")
         if len(extracted) + len(images) + frame_count > 10000:
             raise ReconstructionError("Capture exceeds the 10,000 prepared image limit")
+        tag_video_frames(extracted, find_matching_srt(name, subtitles), start, interval, name)
         frame_count += len(extracted)
     if len(images) + frame_count < 2:
         raise ReconstructionError("At least two images or video frames are required")
