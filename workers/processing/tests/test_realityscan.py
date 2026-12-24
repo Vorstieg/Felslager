@@ -45,9 +45,12 @@ def test_missing_configuration_is_actionable(tmp_path, monkeypatch):
         reconstruct(tmp_path, tmp_path / 'out', Mock(), Mock())
 
 
-@pytest.mark.parametrize('quality,model_command', [('preview', '-calculatePreviewModel'),
-    ('standard', '-calculateNormalModel'), ('detailed', '-calculateHighModel')])
-def test_adapter_runs_cli_and_converts_outputs(tmp_path, monkeypatch, quality, model_command):
+@pytest.mark.parametrize('quality,model_command,max_triangles', [
+    ('preview', '-calculatePreviewModel', '500000'),
+    ('standard', '-calculateNormalModel', '1500000'),
+    ('detailed', '-calculateHighModel', '3000000'),
+])
+def test_adapter_runs_cli_and_converts_outputs(tmp_path, monkeypatch, quality, model_command, max_triangles):
     import felslager_processing.engines.realityscan as module
     import trimesh
     images = tmp_path / 'inputs'; images.mkdir()
@@ -69,6 +72,9 @@ def test_adapter_runs_cli_and_converts_outputs(tmp_path, monkeypatch, quality, m
         assert '-save' not in command
         assert '-align' in command and '-calculateTexture' in command
         assert model_command in command
+        simplify_idx = command.index('-simplify')
+        assert command[simplify_idx + 1] == max_triangles
+        assert simplify_idx < command.index('-calculateTexture')
         assert wine_path(out / 'model.obj') in command
         index = command.index('-writeProgress')
         assert command[index + 1:index + 3] == [wine_path(out / 'realityscan-progress.txt'), '2']
