@@ -184,18 +184,15 @@ def test_odm_init_is_multipart_and_requests_cameras_and_mesh(worker, monkeypatch
     assert result.names == {"a.jpg": "image_000000.jpg", "b.jpg": "image_000001.jpg"}
 
 
-@pytest.mark.parametrize("placement_method", ["triangle", "vertex"])
 @pytest.mark.parametrize("classes", [[], ["bolt", "anchor"]])
-def test_detection_exports_all_cameras_and_maps_bolts_and_anchors(worker, monkeypatch, tmp_path, classes, placement_method):
+def test_detection_exports_all_cameras_and_calibrated_rays(worker, monkeypatch, tmp_path, classes):
     images = tmp_path / "images"; images.mkdir(); out = tmp_path / "out"; out.mkdir()
     cv2.imwrite(str(images / "photo.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
     cameras = tmp_path / "reconstruction.json"; cameras.write_text(json.dumps(scene()))
     detections = [SimpleNamespace(bbox_xyxy=[45, 45, 55, 55], confidence=.9, class_name=name) for name in classes]
     monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLO=Mock()))
     monkeypatch.setitem(sys.modules, "felslager_processing.detection.inference", SimpleNamespace(predict_tiled=Mock(return_value=SimpleNamespace(detections=detections))))
-    geometry = mesh() if placement_method != "vertex" else SimpleNamespace(vertices=np.array([[.05, 0, 5.]]), vertex_normals=np.array([[0., 0, 1.]]))
-    monkeypatch.setitem(sys.modules, "trimesh", SimpleNamespace(load=Mock(return_value=geometry)))
-    detection_runtime.run_detection("job", images, tmp_path / "weights", tmp_path / "mesh.obj", cameras, out, "Wall", {"photo.jpg": "image_000000.jpg"}, placement_method=placement_method, options={"detecting": {"confidence": .6, "tileOverlap": .3, "suppressionIoU": .4}})
+    detection_runtime.run_detection("job", images, tmp_path / "weights", tmp_path / "mesh.obj", cameras, out, "Wall", {"photo.jpg": "image_000000.jpg"}, options={"detecting": {"confidence": .6, "tileOverlap": .3, "suppressionIoU": .4}})
     inference = sys.modules["felslager_processing.detection.inference"].predict_tiled
     assert inference.call_args.kwargs["conf_threshold"] == .6
     assert inference.call_args.kwargs["overlap_ratio"] == .3
@@ -203,32 +200,15 @@ def test_detection_exports_all_cameras_and_maps_bolts_and_anchors(worker, monkey
     project = json.loads((out / "project.json").read_text())
     assert project["cameras"] == {"photo.jpg": [0, 0, 0]}
     assert project["coordinateSystem"] == "Z_UP"
-    assert [h["class"] for h in project["hits"]] == classes
-    for hit in project["hits"]:
-        assert hit["cam_dist"] == pytest.approx(150 if placement_method != "vertex" else np.linalg.norm([.05, 0, 5]))
-        assert hit["normal_dot"] == 1
-        assert (out / hit["crop"]).is_file()
-        assert hit["positioning"]["incidenceAngleDeg"] == 0
-    assert project["positioning"]["requestedMethod"] == placement_method
-    assert project["mapping"]["unmapped"] == 0
+    assert project["hits"] == []
+    assert [r["class"] for r in project["detectionRays"]] == classes
+    for ray in project["detectionRays"]:
+        assert ray["cam_pos"] == [0, 0, 0]
+        assert np.allclose(ray["ray"], [0, 0, 1])
+        assert (out / ray["crop"]).is_file()
+    assert project["mapping"]["rays"] == len(classes)
     exported = json.loads((out / "detections.json").read_text())
     assert exported["calibration"]["photo.jpg"]["camera"]["projection_type"] == "brown"
-
-
-def test_zero_mapped_detections_fails_instead_of_silently_completing(worker, monkeypatch, tmp_path):
-    images = tmp_path / "images"; images.mkdir(); out = tmp_path / "out"; out.mkdir()
-    cv2.imwrite(str(images / "photo.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
-    cameras = tmp_path / "reconstruction.json"; cameras.write_text(json.dumps(scene()))
-    monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLO=Mock()))
-    detection = SimpleNamespace(bbox_xyxy=[45, 45, 55, 55], confidence=.9, class_name="bolt")
-    monkeypatch.setitem(sys.modules, "felslager_processing.detection.inference", SimpleNamespace(predict_tiled=Mock(return_value=SimpleNamespace(detections=[detection]))))
-    monkeypatch.setitem(sys.modules, "trimesh", SimpleNamespace(load=Mock(return_value=mesh(-150))))
-    with pytest.raises(ReconstructionError, match="none intersected"):
-        detection_runtime.run_detection("job", images, tmp_path / "weights", tmp_path / "mesh.obj", cameras, out, "Wall", {"photo.jpg": "image_000000.jpg"})
-    assert json.loads((out / "project.json").read_text())["cameras"]
-    assert json.loads((out / "project.json").read_text())["mapping"]["unmapped"] == 1
-    exported = json.loads((out / "detections.json").read_text())
-    assert exported["frames"][0]["detections"][0]["mapping"] == "no_surface_hit"
 
 
 def test_invalid_download_is_actionable(worker, monkeypatch, tmp_path):
@@ -452,8 +432,7 @@ def test_cancellation_cancels_nodeodm_task(worker, monkeypatch, tmp_path):
     cancel.assert_called_once_with("odm-task")
 
 
-@pytest.mark.parametrize('method', ['triangle', 'vertex'])
-def test_cached_detections_reposition_without_loading_detector(worker, monkeypatch, tmp_path, method):
+def test_cached_detections_reposition_without_loading_detector(worker, monkeypatch, tmp_path):
     images = tmp_path / 'images'; images.mkdir()
     out = tmp_path / 'out'; out.mkdir()
     cv2.imwrite(str(images / 'photo.jpg'), np.zeros((100, 100, 3), dtype=np.uint8))
@@ -462,15 +441,12 @@ def test_cached_detections_reposition_without_loading_detector(worker, monkeypat
     cached.write_text(json.dumps({'detector': {'modelSha256': 'original-model'}, 'frames': [{'image': 'photo.jpg', 'detections': [
         {'bbox_xyxy': [45, 45, 55, 55], 'confidence': .9, 'class_name': 'bolt'}]}]}))
     monkeypatch.setattr(detection_runtime, 'get_detection_model', Mock(side_effect=AssertionError('Must not load YOLO')))
-    geometry = SimpleNamespace(vertices=np.array([[0., 0, 5], [1., 0, 5], [0., 1, 5]]), faces=np.array([[0, 1, 2]]), vertex_normals=np.array([[0., 0, -1]] * 3))
-    monkeypatch.setitem(sys.modules, 'trimesh', SimpleNamespace(load=Mock(return_value=geometry)))
     detection_runtime.run_detection('job', images, tmp_path / 'weights', tmp_path / 'mesh.obj', cameras,
-        out, 'Wall', {'photo.jpg': 'image_000000.jpg'}, placement_method=method, cached_detections=cached)
+        out, 'Wall', {'photo.jpg': 'image_000000.jpg'}, cached_detections=cached)
     project = json.loads((out / 'project.json').read_text())
-    assert project['positioning']['requestedMethod'] == method
     assert project['detector']['modelSha256'] == 'original-model'
-    assert project['hits']
-    assert (out / project['hits'][0]['crop']).is_file()
+    assert project['detectionRays']
+    assert (out / project['detectionRays'][0]['crop']).is_file()
     assert json.loads((out / 'detections.json').read_text())['frames'][0]['detections'][0]['confidence'] == .9
     detection_runtime.get_detection_model.assert_not_called()
 

@@ -9,10 +9,10 @@ export function createPrefect(config) {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(10000),
       });
-      if (!response.ok) throw new Error(`Prefect returned ${response.status}`);
+      if (!response.ok) throw Object.assign(new Error(`Prefect returned ${response.status}`), { prefectStatus: response.status });
       return response.status === 204 ? undefined : await response.json();
     } catch (cause) {
-      throw Object.assign(new Error('PREFECT_UNAVAILABLE', { cause }), { status: 503 });
+      throw Object.assign(new Error('PREFECT_UNAVAILABLE', { cause }), { status: 503, prefectStatus: cause?.prefectStatus });
     }
   };
   return {
@@ -32,7 +32,15 @@ export function createPrefect(config) {
 }
 
 export async function processingState(config, job) {
-  const run = await createPrefect(config).request(`/flow_runs/${job.flowRunId}`);
+  let run;
+  try {
+    run = await createPrefect(config).request(`/flow_runs/${job.flowRunId}`);
+  } catch (error) {
+    if (error.prefectStatus === 404) {
+      return { status: 'failed', error: 'Prefect flow run not found.' };
+    }
+    throw error;
+  }
   const type = run.state.type;
   const status = { COMPLETED: 'failed', FAILED: 'failed', CRASHED: 'failed',
     CANCELLED: 'cancelled', CANCELLING: 'processing', RUNNING: 'processing' }[type] || 'queued';

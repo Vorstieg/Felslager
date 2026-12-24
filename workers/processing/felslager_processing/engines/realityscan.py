@@ -72,6 +72,10 @@ def convert_cameras(folder: Path, names: dict[str, str]) -> dict:
             rotation = np.array([[1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w)],
                                  [2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w)],
                                  [2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)]])
+            # RealityScan exports OBJ meshes in Y-up (x, z, -y) while COLMAP
+            # registration stays in Z-up. Align cameras to the exported mesh.
+            zup_to_yup = np.array([[1., 0., 0.], [0., 0., 1.], [0., -1., 0.]])
+            rotation = rotation @ zup_to_yup.T
             shots[name] = dict(camera=cid, rotation=cv2.Rodrigues(rotation)[0].ravel().tolist(),
                                translation=t.tolist())
         result = dict(cameras=cameras, shots=shots)
@@ -214,4 +218,4 @@ def reconstruct(images: Path, out: Path, check_cancelled, progress, options=None
     glb = out / 'model.glb'
     glb.write_bytes(geometry.export(file_type='glb', tree_postprocessor=photogrammetry_materials))
     check_cancelled()
-    return ReconstructionOutput(glb, normalized, names, glb, "Z_UP")
+    return ReconstructionOutput(glb, normalized, names, glb, "Y_UP")
