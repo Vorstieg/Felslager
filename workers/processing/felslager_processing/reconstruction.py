@@ -92,28 +92,78 @@ def project_pixels(cam: dict, points: np.ndarray) -> np.ndarray:
 class MeshProjector:
     """Nearest forward ray/triangle hit, without a distance cutoff or rtree dependency."""
 
+    _CHUNK_SIZE = 4096
+
     def __init__(self, vertices: np.ndarray, faces: np.ndarray):
         vertices = np.asarray(vertices, dtype=float)
         faces = np.asarray(faces, dtype=int)
         if not len(vertices) or not len(faces) or not np.isfinite(vertices).all():
             raise ReconstructionError("Detection mesh contains no valid triangles")
-        self.a = vertices[faces[:, 0]]
-        self.e1 = vertices[faces[:, 1]] - self.a
-        self.e2 = vertices[faces[:, 2]] - self.a
+        v0 = vertices[faces[:, 0]]
+        v1 = vertices[faces[:, 1]]
+        v2 = vertices[faces[:, 2]]
+        # Spatially order triangles into tight AABB chunks for fast ray culling.
+        if len(faces) > self._CHUNK_SIZE:
+            centroids = (v0 + v1 + v2) / 3.0
+            lo = centroids.min(axis=0)
+            span = np.maximum(centroids.max(axis=0) - lo, np.finfo(float).tiny)
+            grid = np.clip(((centroids - lo) / span * 63.0).astype(np.int64), 0, 63)
+            order = np.argsort((grid[:, 0] * 64 + grid[:, 1]) * 64 + grid[:, 2], kind="mergesort")
+            v0, v1, v2 = v0[order], v1[order], v2[order]
+        self.a = v0
+        self.e1 = v1 - v0
+        self.e2 = v2 - v0
         # A determinant has units of area. Scale its parallelism tolerance
         # with triangle area, so changing reconstruction units preserves hits.
         self.area = np.linalg.norm(np.cross(self.e1, self.e2), axis=1)
+        box_min, box_max = [], []
+        for start in range(0, len(self.a), self._CHUNK_SIZE):
+            end = start + self._CHUNK_SIZE
+            c0, c1, c2 = v0[start:end], v1[start:end], v2[start:end]
+            lo = np.minimum(np.minimum(c0, c1), c2).min(axis=0)
+            hi = np.maximum(np.maximum(c0, c1), c2).max(axis=0)
+            pad = 1e-9 * np.maximum(np.maximum(np.abs(lo), np.abs(hi)), np.finfo(float).tiny)
+            box_min.append(lo - pad)
+            box_max.append(hi + pad)
+        self._box_min = np.asarray(box_min, dtype=float)
+        self._box_max = np.asarray(box_max, dtype=float)
 
     def intersect(self, origin: np.ndarray, direction: np.ndarray):
+        origin = np.asarray(origin, dtype=float)
+        direction = np.asarray(direction, dtype=float)
+        zero = direction == 0.0
+        with np.errstate(divide="ignore", invalid="ignore"):
+            inv = np.where(zero, np.inf, 1.0 / direction)
+            t1 = (self._box_min - origin) * inv
+            t2 = (self._box_max - origin) * inv
+        low = np.minimum(t1, t2)
+        high = np.maximum(t1, t2)
+        if zero.any():
+            outside = (origin[zero] < self._box_min[:, zero]) | (origin[zero] > self._box_max[:, zero])
+            low[:, zero] = np.where(outside, np.inf, -np.inf)
+            high[:, zero] = np.where(outside, -np.inf, np.inf)
+        tmin = np.max(low, axis=1)
+        tmax = np.min(high, axis=1)
+        t_entry = np.maximum(tmin, 0.0)
+        hit_chunks = np.flatnonzero(tmax >= t_entry)
+        if not len(hit_chunks):
+            return None
+        if len(hit_chunks) > 1:
+            hit_chunks = hit_chunks[np.argsort(t_entry[hit_chunks])]
+
         best_distance = np.inf
         best_normal = None
         # Bound temporary memory for dense meshes. Reject back-facing and
         # front-facing triangles alike only when parallel, never by winding.
-        for start in range(0, len(self.a), 100_000):
-            a, e1, e2 = (v[start:start + 100_000] for v in (self.a, self.e1, self.e2))
+        for chunk_index in hit_chunks:
+            if t_entry[chunk_index] >= best_distance:
+                break
+            start = int(chunk_index) * self._CHUNK_SIZE
+            end = start + self._CHUNK_SIZE
+            a, e1, e2 = self.a[start:end], self.e1[start:end], self.e2[start:end]
             h = np.cross(direction, e2)
             determinant = np.einsum("ij,ij->i", e1, h)
-            area = self.area[start:start + 100_000]
+            area = self.area[start:end]
             valid = np.abs(determinant) > 32 * np.finfo(float).eps * area
             inverse = np.zeros_like(determinant)
             inverse[valid] = 1 / determinant[valid]

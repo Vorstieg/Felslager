@@ -78,3 +78,24 @@ def test_triangle_intersection_is_independent_of_reconstruction_units(scale, rev
     assert incidence == pytest.approx(1)
     assert projector.intersect(np.zeros(3), np.array([1., 0, 0])) is None
     assert projector.intersect(np.zeros(3), np.array([0., 0, -1])) is None
+
+
+def test_mesh_projector_multi_chunk_spatial_culling_finds_nearest_hit():
+    # Build > 4096 triangles across two parallel planes at z=10 and z=4.
+    n = 4200
+    xs = np.linspace(-20.0, 20.0, n)
+    v0 = np.column_stack([xs, np.full(n, -1.0), np.full(n, 10.0)])
+    v1 = np.column_stack([xs + 0.5, np.full(n, -1.0), np.full(n, 10.0)])
+    v2 = np.column_stack([xs + 0.25, np.full(n, 1.0), np.full(n, 10.0)])
+    near = np.array([[-1., -1., 4.], [1., -1., 4.], [0., 1., 4.]])
+    vertices = np.vstack([v0, v1, v2, near])
+    faces = np.vstack([
+        np.column_stack([np.arange(n), np.arange(n, 2 * n), np.arange(2 * n, 3 * n)]),
+        np.array([[3 * n, 3 * n + 1, 3 * n + 2]]),
+    ])
+    projector = MeshProjector(vertices, faces)
+    point, distance, incidence = projector.intersect(np.zeros(3), np.array([0., 0., 1.]))
+    np.testing.assert_allclose(point, [0., 0., 4.], atol=1e-12)
+    assert distance == pytest.approx(4.0)
+    assert incidence == pytest.approx(1.0)
+    assert projector.intersect(np.array([100., 0., 0.]), np.array([0., 0., 1.])) is None

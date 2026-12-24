@@ -588,3 +588,29 @@ def test_video_options_control_extraction_and_exclusions(monkeypatch, tmp_path):
     assert command[command.index('-ss') + 1] == '5'
     assert command[command.index('-t') + 1] == '10'
     assert command[command.index('-vf') + 1] == 'fps=0.5'
+
+
+def test_video_preparation_uses_nokey_when_keyframes_match_interval(monkeypatch, tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):
+        pytest.skip('ffmpeg and ffprobe are required')
+    source, work = tmp_path / 'capture', tmp_path / 'work'
+    source.mkdir(); work.mkdir()
+    video = source / 'dense_keys.mp4'
+    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=s=64x64:r=10:d=4',
+                    '-g', '10', '-c:v', 'mpeg4', str(video)], check=True)
+    commands = []
+    real_run_batch = capture.run_batch
+    def spy(command, *args, **kwargs):
+        commands.append(command)
+        return real_run_batch(command, *args, **kwargs)
+    monkeypatch.setattr(capture, 'run_batch', spy)
+    monkeypatch.setattr(client, 'check_cancelled', Mock())
+    monkeypatch.setattr(client, 'report_progress', Mock())
+    prepared = capture.prepare_capture({'id': 'job', 'options': {'preparing': {
+        'videoFrameIntervalSeconds': 1, 'videoStartSeconds': 0,
+        'videoEndSeconds': None, 'excludedPaths': []}}}, source, work)
+    assert '-skip_frame' in commands[0]
+    assert commands[0][commands[0].index('-skip_frame') + 1] == 'nokey'
+    assert len(list((prepared / 'videos').rglob('*.jpg'))) >= 3
