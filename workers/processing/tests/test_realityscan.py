@@ -71,7 +71,7 @@ def test_adapter_runs_cli_and_converts_outputs(tmp_path, monkeypatch, quality, m
         assert not list(images.glob('*.cache'))
         assert command[4:7] == ['-set', 'appQuitOnError=true', '-stdConsole']
         assert '-save' not in command
-        assert '-align' in command and '-calculateTexture' in command
+        assert '-align' in command and '-mergeComponents' in command and '-calculateTexture' in command
         assert model_command in command
         simplify_idx = command.index('-simplify')
         assert command[simplify_idx + 1] == max_triangles
@@ -86,7 +86,7 @@ def test_adapter_runs_cli_and_converts_outputs(tmp_path, monkeypatch, quality, m
     monkeypatch.setattr(module, 'run_batch', run)
     output = reconstruct(images, out, Mock(), Mock(), options={"quality": quality})
     glb, calibration, names, detection_mesh = output.model, output.cameras, output.names, output.detection_mesh
-    assert output.coordinate_system == 'Y_UP'
+    assert output.coordinate_system == 'Z_UP'
     assert glb.read_bytes()[:4] == b'glTF'
     assert glb == detection_mesh
     assert len(names) == 2
