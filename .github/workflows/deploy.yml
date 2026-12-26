@@ -24,6 +24,7 @@ jobs:
       - name: Deploy to production
         run: |
           cd /home/vorstieg/felslager
-          git pull origin main
+          git fetch origin main
+          git checkout -f -B main origin/main
           npm ci
           PM2_HOME=/home/vorstieg/.pm2 pm2 restart felslager
