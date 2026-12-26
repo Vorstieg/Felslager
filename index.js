@@ -95,13 +95,14 @@ async function generateMissingHashes(DATA_DIR) {
 }
 
 // Function to rebuild the global manifest.json
-async function rebuildManifest(DATA_DIR) {
+export async function rebuildManifest(DATA_DIR) {
     try {
         console.log('[Felslager] Rebuilding manifest.json and fels-layer.json...');
         const manifest = [];
         const felsLayer = [];
         const scan = async (dir) => {
             const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+            const has3DTopo = entries.some((e) => e.isFile() && e.name === 'tileset.json');
             
             for (let entry of entries) {
                 if (entry.isSymbolicLink()) continue;
@@ -135,7 +136,8 @@ async function rebuildManifest(DATA_DIR) {
                                     path: relativePath,
                                     geometry,
                                     type: data.properties?.type || data.type,
-                                    hash: hash ? hash.trim() : null
+                                    hash: hash ? hash.trim() : null,
+                                    ...(has3DTopo ? { has3DTopo: true } : {})
                                 });
                                 
                                 felsLayer.push({
@@ -148,7 +150,8 @@ async function rebuildManifest(DATA_DIR) {
                                         kind: data.properties?.kind,
                                         type: data.properties?.type || data.type || [],
                                         hash: hash ? hash.trim() : null,
-                                        minzoom: isPolygon ? 16 : 0
+                                        minzoom: isPolygon ? 16 : 0,
+                                        ...(has3DTopo ? { has3DTopo: true } : {})
                                     }
                                 });
                             }
