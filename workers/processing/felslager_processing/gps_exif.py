@@ -222,3 +222,61 @@ def tag_video_frames(
         logger.warning("SRT sidecar %s covered %d/%d frames for %s; %d frames left untagged",
                        srt_path.name, tagged, len(frames), video_name, untagged)
     return tagged
+
+
+def _rational_to_float(value) -> float:
+    if isinstance(value, tuple) and len(value) == 2:
+        num, den = value
+        return float(num) / float(den) if den else float("nan")
+    return float(value)
+
+
+def read_gps_exif(image_path: Path) -> tuple[float, float, float | None] | None:
+    """Read (latitude, longitude, abs_alt) from an image's EXIF GPS IFD."""
+    from PIL import Image
+
+    try:
+        with Image.open(image_path) as img:
+            gps_ifd = img.getexif().get_ifd(0x8825)
+    except Exception:
+        return None
+    if not gps_ifd:
+        return None
+    lat_ref = gps_ifd.get(1)
+    lat_dms = gps_ifd.get(2)
+    lon_ref = gps_ifd.get(3)
+    lon_dms = gps_ifd.get(4)
+    if not (lat_ref and lat_dms and lon_ref and lon_dms) or len(lat_dms) != 3 or len(lon_dms) != 3:
+        return None
+    try:
+        lat = (_rational_to_float(lat_dms[0])
+               + _rational_to_float(lat_dms[1]) / 60.0
+               + _rational_to_float(lat_dms[2]) / 3600.0)
+        lon = (_rational_to_float(lon_dms[0])
+               + _rational_to_float(lon_dms[1]) / 60.0
+               + _rational_to_float(lon_dms[2]) / 3600.0)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    if str(lat_ref).strip().upper().startswith("S"):
+        lat = -lat
+    if str(lon_ref).strip().upper().startswith("W"):
+        lon = -lon
+    if not _valid_coords(lat, lon):
+        return None
+
+    abs_alt: float | None = None
+    raw_alt = gps_ifd.get(6)
+    if raw_alt is not None:
+        try:
+            alt_val = _rational_to_float(raw_alt)
+            alt_ref = gps_ifd.get(5, 0)
+            if isinstance(alt_ref, (bytes, bytearray)):
+                below_sea = bool(alt_ref and alt_ref[0] == 1)
+            else:
+                below_sea = int(alt_ref) == 1
+            if below_sea:
+                alt_val = -alt_val
+            abs_alt = _valid_alt(alt_val)
+        except (TypeError, ValueError, ZeroDivisionError):
+            abs_alt = None
+    return lat, lon, abs_alt

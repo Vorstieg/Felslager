@@ -36,6 +36,10 @@ def finish_result(job: dict, artifact: dict, images: Path, detect: bool = False)
                 "cameras": exported, "coordinateSystem": artifact["coordinateSystem"]}))
         project_path = staged / "project.json"
         project = json.loads(project_path.read_text())
+        if not project.get("gps"):
+            scene = json.loads(reconstruction.read_text())
+            if isinstance(scene, dict) and scene.get("gps"):
+                project["gps"] = scene["gps"]
         project["processing"] = {"optionsVersion": job["optionsVersion"],
                                  "options": job["options"], "engine": job.get("engine"),
                                  "processingId": job["id"]}

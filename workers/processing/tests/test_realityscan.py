@@ -71,7 +71,8 @@ def test_adapter_runs_cli_and_converts_outputs(tmp_path, monkeypatch, quality, m
         assert not list(images.glob('*.cache'))
         assert command[4:7] == ['-set', 'appQuitOnError=true', '-stdConsole']
         assert '-save' not in command
-        assert '-align' in command and '-mergeComponents' in command and '-calculateTexture' in command
+        assert 'sfmUseCameraPrior=false' in command
+        assert '-align' in command and '-calculateTexture' in command
         assert model_command in command
         simplify_idx = command.index('-simplify')
         assert command[simplify_idx + 1] == max_triangles
@@ -136,7 +137,7 @@ def test_subprocess_delivers_final_native_progress(tmp_path):
 def test_level_rotation_aligns_tilted_orbit_to_z_up():
     import math
     import cv2
-    from felslager_processing.engines.realityscan import _apply_scene_rotation, _level_rotation_to_z_up
+    from felslager_processing.georeference import apply_scene_similarity, level_rotation_to_z_up
 
     # Build a 6-camera horizontal orbit (pitched up 20 deg), then tilt the whole world by 30 deg around X.
     tilt, _ = cv2.Rodrigues(np.array([math.radians(30.0), 0.0, 0.0]))
@@ -156,11 +157,11 @@ def test_level_rotation_aligns_tilted_orbit_to_z_up():
             'translation': [0.0, 0.0, 5.0],
         }
     scene_doc = {'cameras': {'1': {'width': 3840, 'height': 2160}}, 'shots': shots}
-    rot = _level_rotation_to_z_up(scene_doc)
+    rot = level_rotation_to_z_up(scene_doc)
     assert rot is not None
     # rot should undo the 30-deg tilt so rot @ (tilt @ [0,0,1]) == [0,0,1].
     np.testing.assert_allclose(rot @ (tilt @ np.array([0.0, 0.0, 1.0])), [0.0, 0.0, 1.0], atol=1e-6)
-    _apply_scene_rotation(scene_doc, rot)
+    apply_scene_similarity(scene_doc, rot)
     # After leveling, all camera right vectors lie in the Z=0 horizontal plane.
     for shot in scene_doc['shots'].values():
         R, _ = cv2.Rodrigues(np.asarray(shot['rotation'], dtype=float))
