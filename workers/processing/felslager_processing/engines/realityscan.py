@@ -146,6 +146,57 @@ class RealityScanProgress:
             self.last = latest
 
 
+def _level_rotation_to_z_up(scene: dict) -> np.ndarray | None:
+    """Estimate minimal rotation aligning the camera horizon plane normal to +Z."""
+    shots = scene.get('shots', {})
+    cameras = scene.get('cameras', {})
+    if len(shots) < 5:
+        return None
+    landscape_r0, all_r0 = [], []
+    landscape_up, all_up = [], []
+    for shot in shots.values():
+        cam = cameras.get(shot['camera'], {})
+        R, _ = cv2.Rodrigues(np.asarray(shot['rotation'], dtype=float))
+        r0 = R[0]
+        cam_up = -R[1]
+        all_r0.append(r0)
+        all_up.append(cam_up)
+        if cam.get('width', 0) >= cam.get('height', 0):
+            landscape_r0.append(r0)
+            landscape_up.append(cam_up)
+    r0s = np.asarray(landscape_r0 if len(landscape_r0) >= 5 else all_r0, dtype=float)
+    ups = np.asarray(landscape_up if len(landscape_r0) >= 5 else all_up, dtype=float)
+    cov = r0s.T @ r0s
+    evals, evecs = np.linalg.eigh(cov)
+    # Require clear yaw spread in the horizontal plane before leveling.
+    if evals[1] <= 0.05 * len(r0s) or evals[1] <= 4.0 * max(float(evals[0]), 1e-12):
+        return None
+    up = evecs[:, 0]
+    if float(up @ ups.mean(axis=0)) < 0:
+        up = -up
+    up = up / np.linalg.norm(up)
+    target = np.array([0.0, 0.0, 1.0])
+    cos_a = float(np.clip(up @ target, -1.0, 1.0))
+    if cos_a > 0.9998:
+        return None
+    axis = np.cross(up, target)
+    sin_a = float(np.linalg.norm(axis))
+    if sin_a < 1e-9:
+        # 180-degree flip
+        rot, _ = cv2.Rodrigues(np.array([math.pi, 0.0, 0.0]))
+        return rot
+    rot, _ = cv2.Rodrigues((axis / sin_a) * math.atan2(sin_a, cos_a))
+    return rot
+
+
+def _apply_scene_rotation(scene: dict, rot: np.ndarray) -> None:
+    """Rotate world coordinates X' = rot @ X across all shots (R' = R @ rot.T)."""
+    rot_t = rot.T
+    for shot in scene.get('shots', {}).values():
+        R, _ = cv2.Rodrigues(np.asarray(shot['rotation'], dtype=float))
+        shot['rotation'] = cv2.Rodrigues(R @ rot_t)[0].ravel().tolist()
+
+
 def reconstruct(images: Path, out: Path, check_cancelled, progress, options=None):
     import trimesh
 
@@ -207,13 +258,20 @@ def reconstruct(images: Path, out: Path, check_cancelled, progress, options=None
     candidates = list(registration.rglob('cameras.txt'))
     if len(candidates) != 1:
         raise ReconstructionError('RealityScan must export one COLMAP text registration. Check its export preset.')
-    normalized = out / 'reconstruction.json'
-    normalized.write_text(json.dumps(convert_cameras(candidates[0].parent, names)))
+    converted = convert_cameras(candidates[0].parent, names)
     if not mesh.is_file():
         raise ReconstructionError('RealityScan did not export model.obj. Check its model export preset.')
     geometry = trimesh.load(mesh, force='scene', process=False)
     if not geometry.geometry or not any(len(g.faces) for g in geometry.geometry.values()):
         raise ReconstructionError('RealityScan returned an empty mesh')
+    level_rot = _level_rotation_to_z_up(converted)
+    if level_rot is not None:
+        _apply_scene_rotation(converted, level_rot)
+        transform = np.eye(4)
+        transform[:3, :3] = level_rot
+        geometry.apply_transform(transform)
+    normalized = out / 'reconstruction.json'
+    normalized.write_text(json.dumps(converted))
     progress('reconstructing', 75)
     glb = out / 'model.glb'
     glb.write_bytes(geometry.export(file_type='glb', tree_postprocessor=photogrammetry_materials))

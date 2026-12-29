@@ -131,3 +131,37 @@ def test_subprocess_delivers_final_native_progress(tmp_path):
     run_batch([sys.executable, '-c', script, str(path)], tmp_path / 'cli.log', Mock(), poll=monitor)
     assert callback.call_args.args[4]['operation'] == 'Texturing'
     assert callback.call_args.args[4]['operationProgress'] == 75
+
+
+def test_level_rotation_aligns_tilted_orbit_to_z_up():
+    import math
+    import cv2
+    from felslager_processing.engines.realityscan import _apply_scene_rotation, _level_rotation_to_z_up
+
+    # Build a 6-camera horizontal orbit (pitched up 20 deg), then tilt the whole world by 30 deg around X.
+    tilt, _ = cv2.Rodrigues(np.array([math.radians(30.0), 0.0, 0.0]))
+    shots = {}
+    for i, yaw_deg in enumerate([0, 60, 120, 180, 240, 300]):
+        yaw = math.radians(yaw_deg)
+        pitch = math.radians(20.0)
+        # Camera right (fwd x up) is strictly horizontal in the untilted world.
+        right = np.array([math.sin(yaw), -math.cos(yaw), 0.0])
+        fwd = np.array([math.cos(yaw) * math.cos(pitch), math.sin(yaw) * math.cos(pitch), math.sin(pitch)])
+        down = np.cross(fwd, right)
+        R_untilted = np.vstack([right, down, fwd])
+        R_tilted = R_untilted @ tilt.T
+        shots[f'image_{i:06d}.jpg'] = {
+            'camera': '1',
+            'rotation': cv2.Rodrigues(R_tilted)[0].ravel().tolist(),
+            'translation': [0.0, 0.0, 5.0],
+        }
+    scene_doc = {'cameras': {'1': {'width': 3840, 'height': 2160}}, 'shots': shots}
+    rot = _level_rotation_to_z_up(scene_doc)
+    assert rot is not None
+    # rot should undo the 30-deg tilt so rot @ (tilt @ [0,0,1]) == [0,0,1].
+    np.testing.assert_allclose(rot @ (tilt @ np.array([0.0, 0.0, 1.0])), [0.0, 0.0, 1.0], atol=1e-6)
+    _apply_scene_rotation(scene_doc, rot)
+    # After leveling, all camera right vectors lie in the Z=0 horizontal plane.
+    for shot in scene_doc['shots'].values():
+        R, _ = cv2.Rodrigues(np.asarray(shot['rotation'], dtype=float))
+        assert abs(R[0, 2]) < 1e-6
