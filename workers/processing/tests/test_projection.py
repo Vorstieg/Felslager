@@ -99,3 +99,43 @@ def test_mesh_projector_multi_chunk_spatial_culling_finds_nearest_hit():
     assert distance == pytest.approx(4.0)
     assert incidence == pytest.approx(1.0)
     assert projector.intersect(np.array([100., 0., 0.]), np.array([0., 0., 1.])) is None
+
+
+def test_detection_runner_skips_unconverged_edge_distortion(monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import cv2
+    from felslager_processing import api as client
+    from felslager_processing.detection import runner as detection_runtime
+
+    images = tmp_path / "images"
+    images.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    cv2.imwrite(str(images / "photo.jpg"), np.zeros((800, 1000, 3), dtype=np.uint8))
+    cameras = tmp_path / "cameras.json"
+    cameras.write_text(json.dumps({
+        "cameras": {"c": {"projection_type": "brown", "width": 1000, "height": 800,
+                          "focal_x": 0.5, "focal_y": 0.5, "c_x": 0, "c_y": 0, "k1": -1}},
+        "shots": {"image_000000.jpg": {"camera": "c", "rotation": [0, 0, 0], "translation": [0, 0, 0]}},
+    }))
+    cached = tmp_path / "detections.json"
+    cached.write_text(json.dumps({
+        "detector": {"modelSha256": "test"},
+        "frames": [{"image": "photo.jpg", "detections": [
+            {"bbox_xyxy": [995, 395, 1005, 405], "confidence": 0.9, "class_name": "bolt"},
+            {"bbox_xyxy": [495, 395, 505, 405], "confidence": 0.8, "class_name": "bolt"},
+        ]}],
+    }))
+    monkeypatch.setattr(client, "check_cancelled", Mock())
+    monkeypatch.setattr(client, "report_progress", Mock())
+    detection_runtime.run_detection(
+        "job", images, tmp_path / "weights", tmp_path / "model.glb", cameras, out,
+        "Wall", {"photo.jpg": "image_000000.jpg"}, cached_detections=cached,
+    )
+    project = json.loads((out / "project.json").read_text())
+    assert len(project["detectionRays"]) == 1
+    assert project["detectionRays"][0]["conf"] == pytest.approx(0.8)
+    exported = json.loads((out / "detections.json").read_text())
+    assert exported["frames"][0]["detections"][0]["mapping"] == "distortion_unconverged"

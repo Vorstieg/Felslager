@@ -1,6 +1,7 @@
 """Bolt inference and calibrated projection onto the reconstruction mesh."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import logging
 import os
 from pathlib import Path
 import pathlib
@@ -13,6 +14,8 @@ from .. import api as client
 from ..errors import ReconstructionError
 from ..provenance import digest
 from ..reconstruction import camera_ray, load_cameras
+
+logger = logging.getLogger("felslager-worker")
 
 MODEL = Path(os.environ.get("BOLT_MODEL_PATH", str(Path(__file__).resolve().parents[2] / "models/bolt_detector_v3_yolo26s.pt")))
 DETECTION_MODEL = None
@@ -97,7 +100,13 @@ def run_detection(job_id: str, images: Path, model_path: Path, model_glb: Path, 
                 x = (bbox[0] + bbox[2]) / 2
                 y = (bbox[1] + bbox[3]) / 2
                 supported_detections += 1
-                direction = camera_ray(cam, (x, y), image.shape)
+                try:
+                    direction = camera_ray(cam, (x, y), image.shape)
+                except ReconstructionError:
+                    record["mapping"] = "distortion_unconverged"
+                    logger.warning("Skipping detection in %s at (%.1f, %.1f): camera distortion inversion did not converge",
+                                   relative, x, y)
+                    continue
                 ray_index = len(detection_rays)
                 record["rayIndex"] = ray_index
                 x1, y1 = max(0, int(x) - 160), max(0, int(y) - 160)
