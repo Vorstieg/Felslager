@@ -32,6 +32,9 @@ export function createPrefect(config) {
 }
 
 export async function processingState(config, job) {
+  if (!job.flowRunId) {
+    return { status: 'failed', error: 'Prefect flow run not found.' };
+  }
   let run;
   try {
     run = await createPrefect(config).request(`/flow_runs/${job.flowRunId}`);
@@ -45,6 +48,7 @@ export async function processingState(config, job) {
   const status = { COMPLETED: 'failed', FAILED: 'failed', CRASHED: 'failed',
     CANCELLED: 'cancelled', CANCELLING: 'processing', RUNNING: 'processing' }[type] || 'queued';
   return { status, ...(type === 'CANCELLING' ? { cancelRequested: true } : {}),
+    ...(run.start_time ? { startedAt: run.start_time } : {}),
     ...(['failed', 'cancelled'].includes(status) ? { finishedAt: run.end_time || run.state.timestamp } : {}),
     ...(status === 'failed' ? { error: run.state.message || 'Processing ended without a result.' } : {}) };
 }

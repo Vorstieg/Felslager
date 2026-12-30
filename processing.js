@@ -25,11 +25,11 @@ export function createProcessingRouter(config, auth, { captures, results }) {
     if (job.status === 'uploading') return job;
     const result = photo ? job.result : await results.find(job);
     if (result) {
-      return { ...job, status: 'completed', stage: 'completed', progress: 100 };
+      return { ...job, status: 'completed', stage: 'completed', progress: 100, ...(result.completedAt ? { finishedAt: result.completedAt } : {}) };
     }
     const state = await processingState(config, job);
     const stage = state.cancelRequested ? 'cancelling' : ['failed', 'cancelled'].includes(state.status) ? state.status : job.stage;
-    return { ...job, ...state, stage };
+    return { ...job, ...state, ...(job.startedAt ? { startedAt: job.startedAt } : {}), stage };
   };
   const save = (job) => atomicJSON(path.join(jobDir(job.id), 'job.json'), job);
   const outputDirFor = (job) => path.join(jobDir(job.id), 'outputs', job.flowRunId);
@@ -45,7 +45,9 @@ export function createProcessingRouter(config, auth, { captures, results }) {
   };
   const reusableInputs = async (job, reconstruction = false) => {
     try {
-      const root = workDir(await artifactOwner(job));
+      const owner = await artifactOwner(job);
+      if (!owner.flowRunId) return false;
+      const root = workDir(owner);
       let artifact;
       try { artifact = JSON.parse(await fs.promises.readFile(path.join(root, 'artifact.json'), 'utf8')); }
       catch (error) {
@@ -144,6 +146,8 @@ export function createProcessingRouter(config, auth, { captures, results }) {
     optionsVersion: job.optionsVersion, options: job.options,
     engine: job.engine, phase: job.phase, flowRunId: job.flowRunId,
     createdAt: job.createdAt,
+    ...(job.startedAt ? { startedAt: job.startedAt } : {}),
+    ...(job.finishedAt ? { finishedAt: job.finishedAt } : {}),
     progress: job.progress || 0, stage: job.stage || job.status,
     ...(Number.isInteger(job.stageCurrent) ? { stageCurrent: job.stageCurrent } : {}),
     ...(Number.isInteger(job.stageTotal) ? { stageTotal: job.stageTotal } : {}),
@@ -270,6 +274,10 @@ export function createProcessingRouter(config, auth, { captures, results }) {
   router.get('/worker/:id', async (req, res) => {
     const job = await readWorker(req.params.id);
     requireRun(req, job);
+    if (!job.startedAt) {
+      job.startedAt = new Date().toISOString();
+      await save(job);
+    }
     if (job.startStep === 'photo') {
       return res.json({ ...summary(job), inputPath: path.join(jobDir(job.id), job.options?.mode === 'stitch' ? 'inputs' : 'photo') });
     }
@@ -297,6 +305,7 @@ export function createProcessingRouter(config, auth, { captures, results }) {
     const stages = new Set(['starting', 'preparing', 'uploading_to_odm', 'reconstructing', 'downloading', 'detecting', 'positioning', 'finalizing']);
     if (!Number.isFinite(progress) || progress < 0 || progress > 100 || !stages.has(req.body?.stage))
       return res.status(400).json({ code: 'INVALID_PROGRESS' });
+    if (!job.startedAt) job.startedAt = new Date().toISOString();
     job.progress = Math.max(job.progress || 0, Math.round(progress));
     job.stage = req.body.stage;
     if (req.body.stage === 'detecting') job.phase = 'detection';

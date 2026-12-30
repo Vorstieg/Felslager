@@ -5,3 +5,5 @@ app.log
 data/
 
 sync_backend.ps1
+
+/AGENTS.md
