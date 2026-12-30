@@ -13,6 +13,7 @@ import { createAuth } from './auth.js';
 import { loadConfig } from './config.js';
 import { createHttpServer } from './http-server.js';
 import { createTileRouter } from './tiles.js';
+import { cleanup3DTileset, generate3DTileset, syncTilesetMetadata } from './tiles-3d.js';
 import { createReviewRouter } from './reviews.js';
 import { createSearchIndexer } from './search.js';
 import { createProcessingRouter } from './processing.js';
@@ -30,7 +31,7 @@ const validateTopo = ajv.getSchema('https://schemas.vorstieg.com/fels-data/topo.
 const run = promisify(execFile);
 
 // Compute a deterministic SHA-256 hash of all file contents in a folder
-async function computeFolderHash(dir) {
+export async function computeFolderHash(dir) {
     try {
         const entries = await fs.promises.readdir(dir, { withFileTypes: true });
         const hash = crypto.createHash('sha256');
@@ -174,7 +175,7 @@ export async function rebuildManifest(DATA_DIR) {
     }
 }
 
-export function createApp(config, { optimizeGlb, searchFetch } = {}) {
+export function createApp(config, { optimizeGlb, generate3DTiles = generate3DTileset, searchFetch } = {}) {
     const service = createAuth(config);
     const { auth } = service;
     const searchIndexer = createSearchIndexer({
@@ -317,8 +318,13 @@ export function createApp(config, { optimizeGlb, searchFetch } = {}) {
                     return res.json(result);
                 } else {
                     // Serve the file
-                    if (targetPath.toLowerCase().endsWith('.glb')) {
-                        // Models can be replaced at the same path; keep cached bytes
+                    const lowerTarget = targetPath.toLowerCase();
+                    if (
+                        lowerTarget.endsWith('.glb') ||
+                        lowerTarget.endsWith('.b3dm') ||
+                        path.basename(lowerTarget) === 'tileset.json'
+                    ) {
+                        // Models and 3D tiles can be replaced at the same path; keep cached bytes
                         // only when their ETag/Last-Modified validator still matches.
                         res.setHeader('Cache-Control', 'public, no-cache');
                     }
@@ -396,6 +402,25 @@ export function createApp(config, { optimizeGlb, searchFetch } = {}) {
                     } catch {
                         /* The original remains valid if compression fails. */
                     }
+                    if (generate3DTiles) {
+                        try {
+                            await generate3DTiles(targetPath, { dataDir: DATA_DIR });
+                        } catch (err) {
+                            console.error('[Felslager] 3D tileset generation failed:', err);
+                        }
+                    }
+                } else if (ext === '.json' && generate3DTiles) {
+                    const folderName = path.basename(path.dirname(targetPath));
+                    const baseName = path.basename(targetPath, '.json');
+                    if (baseName === folderName || baseName === `${folderName}-topo`) {
+                        try {
+                            await syncTilesetMetadata(path.dirname(targetPath), folderName, DATA_DIR, {
+                                generate: generate3DTiles
+                            });
+                        } catch (err) {
+                            console.error('[Felslager] 3D tileset metadata sync failed:', err);
+                        }
+                    }
                 }
                 await fs.promises.writeFile(
                     path.join(path.dirname(targetPath), 'hash.txt'),
@@ -405,6 +430,13 @@ export function createApp(config, { optimizeGlb, searchFetch } = {}) {
             } else if (req.method === 'DELETE') {
                 const stat = await fs.promises.stat(targetPath);
                 await fs.promises.rm(targetPath, { recursive: stat.isDirectory() });
+                if (
+                    !stat.isDirectory() &&
+                    path.extname(targetPath).toLowerCase() === '.glb' &&
+                    !targetPath.toLowerCase().endsWith('-low.glb')
+                ) {
+                    await cleanup3DTileset(path.dirname(targetPath));
+                }
                 if (!stat.isDirectory())
                     await fs.promises.writeFile(
                         path.join(path.dirname(targetPath), 'hash.txt'),
